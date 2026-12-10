@@ -54,13 +54,13 @@ class VCAI
 
 	public:
 		// Constructor that accepts pointer to VESSEL2 instance
-		VCAI( VESSEL2* vessel );
+		VCAI( VESSEL2* vessel, bool hasMEDS);
 
 		// Execute a predefined command by ID
 		void Command( const int command_id );
 
 		// Main update function that receives delta-time from last call
-		void Run( const double delta_time );	
+		void Run( const double delta_time );
 };
 
 #endif // VCAI_H

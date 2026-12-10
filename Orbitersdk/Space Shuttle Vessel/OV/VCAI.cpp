@@ -4,7 +4,7 @@
 #include <Orbitersdk.h>
 
 
-VCAI::VCAI( VESSEL2* vessel ) : vessel( vessel )
+VCAI::VCAI( VESSEL2* vessel, bool hasMEDS ) : vessel( vessel )
 {
 	// Initialize commands
 	struct Command declutter_hud_left =
@@ -59,7 +59,23 @@ VCAI::VCAI( VESSEL2* vessel ) : vessel( vessel )
 		{AID_F6, PANEL_MOUSE_LBUP, 0.059054, 0.645087, 2.2}
 	    }
 	};
-	commands.push_back( gear_arm_left );
+	struct Command gear_arm_left_mcd =
+	{
+	    4,
+	    {
+		// open cover
+		{AID_F6, PANEL_MOUSE_LBDOWN, 0.093001, 0.630265, 0.0},
+		{AID_F6, PANEL_MOUSE_LBUP, 0.093001, 0.630265, 0.1},
+		// press button
+		{AID_F6, PANEL_MOUSE_LBDOWN, 0.093001, 0.630265, 0.6},
+		{AID_F6, PANEL_MOUSE_LBUP, 0.093001, 0.630265, 1.1},
+		// close cover
+		{AID_F6, PANEL_MOUSE_LBDOWN, 0.05441, 0.630265, 2.1},
+		{AID_F6, PANEL_MOUSE_LBUP, 0.05441, 0.630265, 2.2}
+            }
+	};
+	if (hasMEDS) commands.push_back( gear_arm_left );
+	else commands.push_back(gear_arm_left_mcd);
 
 	struct Command gear_deploy_left =
 	{
@@ -76,7 +92,23 @@ VCAI::VCAI( VESSEL2* vessel ) : vessel( vessel )
 		{AID_F6, PANEL_MOUSE_LBUP, 0.148723, 0.649109, 2.2}
 	    }
 	};
-	commands.push_back( gear_deploy_left );
+	struct Command gear_deploy_left_mcd =
+	{
+	    5,
+	    {
+		// open cover
+		{AID_F6, PANEL_MOUSE_LBDOWN, 0.180657, 0.630265, 0.0},
+		{AID_F6, PANEL_MOUSE_LBUP, 0.180657, 0.630265, 0.1},
+		// press button
+		{AID_F6, PANEL_MOUSE_LBDOWN, 0.180657, 0.630265, 0.6},
+		{AID_F6, PANEL_MOUSE_LBUP, 0.180657, 0.630265, 1.1},
+		// close cover
+		{AID_F6, PANEL_MOUSE_LBDOWN, 0.14352, 0.630265, 2.1},
+		{AID_F6, PANEL_MOUSE_LBUP, 0.14352, 0.630265, 2.2}
+	    }
+	};
+	if (hasMEDS) commands.push_back( gear_deploy_left );
+	else commands.push_back(gear_deploy_left_mcd);
 
 	struct Command gear_arm_right =
 	{
@@ -93,7 +125,23 @@ VCAI::VCAI( VESSEL2* vessel ) : vessel( vessel )
 		{AID_F8, PANEL_MOUSE_LBUP, 0.056017, 0.619754, 2.2}
 	    }
 	};
-	commands.push_back( gear_arm_right );
+	struct Command gear_arm_right_mcd =
+	{
+	    6,
+	    {
+			// open cover
+		{AID_F8, PANEL_MOUSE_LBDOWN, 0.081096, 0.721019, 0.0},
+		{AID_F8, PANEL_MOUSE_LBUP, 0.081096, 0.721019, 0.1},
+		// press button
+		{AID_F8, PANEL_MOUSE_LBDOWN, 0.081096, 0.721019, 0.6},
+		{AID_F8, PANEL_MOUSE_LBUP, 0.081096, 0.721019, 1.1},
+		// close cover
+		{AID_F8, PANEL_MOUSE_LBDOWN, 0.044145, 0.721019, 2.1},
+		{AID_F8, PANEL_MOUSE_LBUP, 0.044145, 0.721019, 2.2}
+	     }
+	};
+	if (hasMEDS) commands.push_back( gear_arm_right );
+	else commands.push_back(gear_arm_right_mcd);
 
 	struct Command gear_deploy_right =
 	{
@@ -110,7 +158,23 @@ VCAI::VCAI( VESSEL2* vessel ) : vessel( vessel )
 		{AID_F8, PANEL_MOUSE_LBUP, 0.146517, 0.619754, 2.2}
 	    }
 	};
-	commands.push_back( gear_deploy_right );
+	struct Command gear_deploy_right_mcd =
+	{
+	    7,
+	    {
+		// open cover
+		{AID_F8, PANEL_MOUSE_LBDOWN, 0.168041, 0.721019, 0.0},
+		{AID_F8, PANEL_MOUSE_LBUP, 0.168041, 0.721019, 0.1},
+		// press button
+		{AID_F8, PANEL_MOUSE_LBDOWN, 0.168041, 0.721019, 0.6},
+		{AID_F8, PANEL_MOUSE_LBUP, 0.168041, 0.721019, 1.1},
+		// close cover
+		{AID_F8, PANEL_MOUSE_LBDOWN, 0.131111, 0.721019, 2.1},
+		{AID_F8, PANEL_MOUSE_LBUP, 0.131111, 0.721019, 2.2}
+	    }
+	};
+	if (hasMEDS) commands.push_back( gear_deploy_right );
+	else commands.push_back(gear_deploy_right_mcd);
 
 	struct Command chute_armdpy_right =
 	{

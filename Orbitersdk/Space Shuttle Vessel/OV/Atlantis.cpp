@@ -973,7 +973,7 @@ pActiveLatches( 5, NULL ), pXRSound(NULL)
 	req_gear_dpy = false;
 	req_decl_hud = false;
 
-	vcai = new VCAI( this );
+	vcai = new VCAI( this, pMission->HasMEDS());
 	return;
 }
 
@@ -1114,6 +1114,13 @@ void Atlantis::clbkLoadStateEx( FILEHANDLE scn, void* status )
 
 				// load vehicle config
 				pMission = ssvGetMission(pszBuffer);
+
+				delete vcai;
+				vcai = new VCAI(this, pMission->HasMEDS());
+
+				oapiWriteLogV("(SSV_OV) [INFO] VCAI initialized: MEDS = %s", pMission->HasMEDS() ? "TRUE" : "FALSE");
+
+				hasCISS = pMission->UseCISS();
 
 				hasCISS = pMission->UseCISS();
 

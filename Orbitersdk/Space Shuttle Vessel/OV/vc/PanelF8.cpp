@@ -198,26 +198,28 @@ namespace vc {
 		{
 			pLandingGearArmDeployCover[0]->SetMouseRegion(AID_F8, 0, 0.052979f, 0.513634f, 0.120368f, 0.740271f);
 			pLandingGearArmDeployCover[0]->SetMouseRegion(AID_F8, 1, 0.049178f, 0.511376f, 0.065602f, 0.734235f);
+			pLandingGearArmDeployCover[0]->SetReference(_V(0.444, 1.99996, 14.68735), _V(0, 0.965408, 0.260745));
 		}
 		else
 		{
 			pLandingGearArmDeployCover[0]->SetMouseRegion(AID_F8, 0, 0.034026, 0.678355, 0.118336, 0.759889);
 			pLandingGearArmDeployCover[0]->SetMouseRegion(AID_F8, 1, 0.034026, 0.678355, 0.051717, 0.759889);
+			pLandingGearArmDeployCover[0]->SetReference(_V(0.444, 1.99996, 14.68735), _V(0, 0.965408, 0.260745));
 		}
-		pLandingGearArmDeployCover[0]->SetReference( _V( 0.444, 1.99996, 14.68735 ), _V( 0, 0.965408, 0.260745 ) );
 		pLandingGearArmDeployCover[0]->DefineGroup( GRP_A5_COVER1_F8_VC );
 
 		if (bHasMEDS)
 		{
 			pLandingGearArmDeployCover[1]->SetMouseRegion(AID_F8, 0, 0.142077f, 0.513883f, 0.210356f, 0.740062f);
 			pLandingGearArmDeployCover[1]->SetMouseRegion(AID_F8, 1, 0.139839f, 0.516023f, 0.154470f, 0.733397f);
+			pLandingGearArmDeployCover[1]->SetReference(_V(0.4913, 1.99996, 14.68735), _V(0, 0.965408, 0.260745));
 		}
 		else
 		{
 			pLandingGearArmDeployCover[1]->SetMouseRegion(AID_F8, 0, 0.121914, 0.678355, 0.206224, 0.759889);
 			pLandingGearArmDeployCover[1]->SetMouseRegion(AID_F8, 1, 0.121914, 0.678355, 0.139603, 0.759889);
+			pLandingGearArmDeployCover[1]->SetReference(_V(0.4913, 1.99996, 14.68735), _V(0, 0.965408, 0.260745));
 		}
-		pLandingGearArmDeployCover[1]->SetReference( _V( 0.4913, 1.99996, 14.68735 ), _V( 0, 0.965408, 0.260745 ) );
 		pLandingGearArmDeployCover[1]->DefineGroup( GRP_A5_COVER2_F8_VC );
 
 		pLandingGearArmDeploy[0]->SetStateOffset( 1, 0.0f, 0.488281f );
