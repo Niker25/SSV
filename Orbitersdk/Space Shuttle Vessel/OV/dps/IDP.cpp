@@ -1171,6 +1171,11 @@ namespace dps {
 		return pAscentDAP->GetTargetHeading();
 	}
 
+	double IDP::GetTargetPlaneHeading( void ) const
+	{
+		return pAscentDAP->GetTargetPlaneHeading();
+	}
+
 	bool IDP::GetFCSmode( void ) const
 	{
 		return pAscentDAP->GetFCSmode();

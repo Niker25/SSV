@@ -248,6 +248,7 @@ namespace dps
 		double GetdeltaAZLimit( void ) const;
 		double GetSelectedRunwayHeading( void ) const;
 		double GetTargetHeading( void ) const;
+		double GetTargetPlaneHeading( void ) const;
 		bool GetFCSmode( void ) const;
 		double GetAltitude( void ) const;
 		double GetAltitudeRate( void ) const;

@@ -308,6 +308,7 @@ public:
 	 * @return target heading (rad)
 	 */
 	double GetTargetHeading( void ) const;
+	double GetTargetPlaneHeading( void );
 
 	/**
 	 * Gets current FCS mode (true = AUTO, false = CSS)
