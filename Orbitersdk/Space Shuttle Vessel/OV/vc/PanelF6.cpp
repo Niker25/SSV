@@ -15,6 +15,7 @@ Date         Developer
 2024/12/30   GLS
 ********************************************/
 #include "PanelF6.h"
+#include <cmath>
 #include "MDU.h"
 #include "StandardSwitch.h"
 #include "Talkback.h"
@@ -542,6 +543,8 @@ namespace vc {
 			vel *= MPS2FPS;
 			int InstActive = 0;
 			double hsiheading, deviation, coursePointer;
+			double primaryRange = -1.0;
+			double secondaryRange = -1.0;
 			hsiheading = STS()->GetYaw() - pCDR1->GetIDP()->GetTargetHeading();
 			coursePointer = 0.0;
 			deviation = 0.5;
@@ -589,6 +592,8 @@ namespace vc {
 				atterr = pCDR1->GetIDP()->GetAttitudeErrors_AerojetDAP();
 				hsiheading = atan2(vel.x, vel.z);
 				coursePointer = hsiheading - pCDR1->GetIDP()->GetSelectedRunwayHeading() * RAD;
+				primaryRange = pCDR1->GetIDP()->GetSelectedRunwayRange();
+				secondaryRange = primaryRange;
 				break;
 			case 305:
 				InstActive = 1;
@@ -596,6 +601,8 @@ namespace vc {
 				atterr = pCDR1->GetIDP()->GetAttitudeErrors_AerojetDAP();
 				deviation = 0.5 + (pCDR1->GetIDP()->GetCourseDeviation() * RAD) / (2.0 * (pCDR1->GetIDP()->GetCourseDeviationScale() * RAD));
 				coursePointer = STS()->GetYaw() - pCDR1->GetIDP()->GetSelectedRunwayHeading() * RAD;
+				primaryRange = pCDR1->GetIDP()->GetSelectedRunwayRange();
+				secondaryRange = pCDR1->GetIDP()->GetHACCRange();
 				break;
 			case 601:
 				InstActive = 1;
@@ -608,6 +615,8 @@ namespace vc {
 				atterr = pCDR1->GetIDP()->GetAttitudeErrors_AerojetDAP();
 				hsiheading = atan2(vel.x, vel.z);
 				coursePointer = hsiheading - pCDR1->GetIDP()->GetSelectedRunwayHeading() * RAD;
+				primaryRange = pCDR1->GetIDP()->GetSelectedRunwayRange();
+				secondaryRange = primaryRange;
 				break;
 			case 603:
 				InstActive = 1;
@@ -615,6 +624,7 @@ namespace vc {
 				atterr = pCDR1->GetIDP()->GetAttitudeErrors_AerojetDAP();
 				deviation = 0.5 + (pCDR1->GetIDP()->GetCourseDeviation() * RAD) / (2.0 * (pCDR1->GetIDP()->GetCourseDeviationScale() * RAD));
 				coursePointer = STS()->GetYaw() - pCDR1->GetIDP()->GetSelectedRunwayHeading() * RAD;
+				primaryRange = pCDR1->GetIDP()->GetSelectedRunwayRange();
 				break;
 			case 901:
 				break;
@@ -646,6 +656,7 @@ namespace vc {
 			{
 				return;
 			}
+
 
 			// Tapemeters
 			// Alpha
@@ -847,6 +858,44 @@ namespace vc {
 			int altAcc = pCDR2->GetIDP()->GetVacc();
 			double limitedAlt = (altAcc < -10.0) ? -10.0 : ((altAcc > 10.0) ? 10.0 : altAcc);
 			STS()->SetAnimation(anim_needle_alt, (limitedAlt + 10.0) / 20.0);
+
+			// HSI range counters (whole nautical miles). Restore the original
+			// barberpole UVs whenever range data is unavailable.
+			if (STS()->Get_vis() && hF6_dev)
+			{
+				auto updateHSIRange = [&](DWORD group, double rangeNM)
+				{
+					MESHGROUP* mesh = oapiMeshGroup(GetVCMeshHandle(), group);
+					if (!mesh || mesh->nVtx != 40) return;
+					NTVERTEX vtx[40] = {};
+					WORD idx[40];
+					const bool valid = std::isfinite(rangeNM) && rangeNM >= 0.0 && rangeNM <= 3999.0;
+					const int miles = valid ? static_cast<int>(rangeNM + 0.5) : 0;
+					const int divisor[4] = {1000, 1, 10, 100}; // mesh digit order
+					for (DWORD i = 0; i < 40; ++i)
+					{
+						idx[i] = static_cast<WORD>(i);
+						vtx[i] = mesh->Vtx[i];
+						if (valid)
+						{
+							const int digit = (miles / divisor[i / 10]) % 10;
+							const float u = (vtx[i].tu - 0.0986375585f) / 0.0312400237f;
+							const float v = (vtx[i].tv - 0.5263720751f) / 0.0410057902f;
+							vtx[i].tu = (384.0f + digit * 48.0f + 8.0f + u * 32.0f) / 1024.0f;
+							vtx[i].tv = (640.0f + 11.0f + v * 42.0f) / 1024.0f;
+						}
+					}
+					GROUPEDITSPEC edit = {};
+					edit.flags = GRPEDIT_VTXTEX;
+					edit.nVtx = 40;
+					edit.Vtx = vtx;
+					edit.vIdx = idx;
+					oapiEditMeshGroup(hF6_dev, group, &edit);
+				};
+
+				updateHSIRange(70, primaryRange);
+				updateHSIRange(73, secondaryRange);
+			}
 
 			//HSI
 			//Compass Card
