@@ -811,6 +811,7 @@ namespace vc {
 				return std::isfinite(acceleration);
 			};
 			// PASS AMI acceleration output: 6.25 Hz, sample and hold.
+			constexpr bool useSampledTapeServos = true; // false: continuous, unsmoothed drive
 			const double accelSamplePeriod = 0.160;
 			const bool accelOnGround = (MM == 305 || MM == 603) && STS()->GroundContact();
 			if (!amiActive)
@@ -818,7 +819,7 @@ namespace vc {
 				accelSampleMode = -1;
 				accelSampleValid = false;
 			}
-			else if (accelSampleMode != MM || accelSampleOnGround != accelOnGround ||
+			else if (!useSampledTapeServos || accelSampleMode != MM || accelSampleOnGround != accelOnGround ||
 				simt < accelLastSampleTime || simt >= accelNextSampleTime)
 			{
 				accelSampleValid = getVehicleAcceleration(accelSampleValue);
@@ -863,15 +864,72 @@ namespace vc {
 				}
 			}
 
+			// PASS: AMI/AVVI fast data 6.25 Hz; EAS 1.04 Hz.
+			// Refresh on mode changes, touchdown and simulation time reversal.
+			const bool tapeGround = (MM == 305 || MM == 603) && STS()->GroundContact();
+			if (!amiActive && !avviActive) tapeSampleMode = -1;
+			else
+			{
+				const bool reset = tapeSampleMode != MM || tapeSampleGround != tapeGround || simt < tapeLastTime;
+				if (!useSampledTapeServos || reset || simt >= tapeNextFast)
+				{
+					if (amiActive)
+					{
+						tapeAlpha = max(-18.0, min(60.0, STS()->GetAOA() * DEG));
+						tapeMach = STS()->GetMachNumber();
+						tapeSpeed = STS()->GetAirspeed() * MPS2FPS;
+					}
+					if (avviActive)
+					{
+						tapeHdot = vel.y;
+						tapeAltitude = entryTapes ? idp->GetAltitude() : STS()->GetAltitude() * MPS2FPS;
+						if (entryTapes) tapeAltAccel = idp->GetVacc();
+					}
+					tapeNextFast = reset ? simt + 0.160 : tapeNextFast + (floor((simt - tapeNextFast) / 0.160) + 1.0) * 0.160;
+				}
+				if (amiActive && (!useSampledTapeServos || reset || simt >= tapeNextEAS))
+				{
+					const double period = 1.0 / 1.04;
+					tapeEAS = tapeGround ? length(vel) / 1.687809857 : sqrt(max(0.0, STS()->GetDynPressure() * PA2PSF)) * 17.18;
+					tapeNextEAS = reset ? simt + period : tapeNextEAS + (floor((simt - tapeNextEAS) / period) + 1.0) * period;
+				}
+				tapeSampleMode = MM;
+				tapeSampleGround = tapeGround;
+				tapeLastTime = simt;
+			}
+			// Reset only unavailable channels; retain physical position across active modes.
+			if (!amiActive)
+			{
+				tapeServoInitialized[0] = tapeServoInitialized[1] = tapeServoInitialized[2] = false;
+				tapeServoInitialized[4] = tapeServoInitialized[12] = tapeServoInitialized[13] = false;
+			}
+			if (!accelValid) tapeServoInitialized[0] = false;
+			if (!avviActive) tapeServoInitialized[5] = tapeServoInitialized[6] = false;
+			if (!entryTapes) tapeServoInitialized[14] = false;
+			auto servoPosition = [&](int channel, double target, double tau) -> double
+			{
+				if (!useSampledTapeServos || !tapeServoInitialized[channel])
+					tapeServoPosition[channel] = target;
+				else if (simdt > 0.0)
+					tapeServoPosition[channel] += (target - tapeServoPosition[channel]) * (1.0 - exp(-simdt / tau));
+				tapeServoInitialized[channel] = true;
+				return tapeServoPosition[channel];
+			};
 			if (!amiActive && !avviActive && !hsiActive) return;
 
 			// Tapemeters
 			// Alpha
-			double alpha = STS()->GetAOA() * DEG;
+			double alpha = tapeAlpha;
 
 			auto updateTape = [&](DWORD group, const std::vector<NTVERTEX>& originalVtx, const std::vector<float>& originalTV, std::vector<WORD>& idx, DWORD nVtx, float dy)
 			{
 				if (!STS()->Get_vis() || !hF8_dev || originalVtx.empty()) return;
+				// Radar altitude is continuously driven; its sampling rate is unverified.
+				if (group != 83)
+				{
+					const double tau = group == 76 ? 0.25 : (group == 78 ? 0.30 : (group == 81 ? 0.15 : 0.10));
+					dy = static_cast<float>(servoPosition(group - 76, dy, tau));
+				}
 				std::vector<NTVERTEX> vtx = originalVtx;
 				for (DWORD i = 0; i < nVtx; ++i) vtx[i].tv = originalTV[i] - dy;
 				GROUPEDITSPEC ges = {};
@@ -908,21 +966,12 @@ namespace vc {
 			if (amiActive && hF8_dev && !mVtx.empty())
 			{
 
-				VECTOR3 v3vi;
-				STS()->GetRelativeVel(STS()->GetSurfaceRef(), v3vi);
-				double vi = length(v3vi) * MPS2FPS;
-
-				double mach = STS()->GetMachNumber();
-
-				double dy;
-
-				if (mach < 4.0)
-					dy = (1438 / 4.0) * ((mach < 0.0) ? 0.0 : mach);
-				else
-					dy = 1692.0 + (vi - 4500.0) * ((9432.34 - 1692.0) / (26000.0 - 4500.0));
-
-				if (dy < 0.0) dy = 0.0;
-				if (dy > 9432.34) dy = 9432.34;
+				// Existing artwork: Mach 0-4, then 4K-26K ft/s.
+				// 4K is one 72-pixel graduation beyond Mach 4.
+				const double mach = max(0.0, tapeMach);
+				double dy = mach <= 4.0 ? 359.5 * mach :
+					1510.0 + (max(4000.0, min(26000.0, tapeSpeed)) - 4000.0) * 0.36;
+				dy = max(0.0, min(9430.0, dy));
 
 				float uvOffset = static_cast<float>(dy / 9845);
 
@@ -932,7 +981,7 @@ namespace vc {
 			//KT tapemeter
 			if (amiActive && hF8_dev && !ktVtx.empty())
 			{
-				double airspeed = sqrt(STS()->GetDynPressure() * PA2PSF) * 17.18; // knots (kt)
+				double airspeed = tapeEAS; // knots (kt)
 
 				double limitedkt = (airspeed < 0.0) ? 0.0 : ((airspeed > 500) ? 500 : airspeed);
 				float dy = (-3600.0f / 4069.0f) * static_cast<float>((limitedkt + 0.0) / 500);
@@ -944,7 +993,8 @@ namespace vc {
 			if (avviActive && hF8_dev && !hdotVtx.empty())
 			{
 
-				double limitedhdot = (vel.y < -740.0) ? -740.0 : ((vel.y > 740.0) ? 740.0 : vel.y);
+				// Existing artwork ends at +/-740 ft/s; do not relabel its graduations.
+				double limitedhdot = max(-740.0, min(740.0, tapeHdot));
 				float dy = (limitedhdot >= 0.0)
 					? (5325.0f / 10860.0f) * static_cast<float>(limitedhdot / 740.0)
 					: -(5331.0f / 10860.0f) * static_cast<float>(-limitedhdot / 740.0);
@@ -955,12 +1005,13 @@ namespace vc {
 			//Alt tapemeter
 			if (avviActive && hF8_dev && !altVtx.empty())
 			{
-				double Altitude_ft;
-				if (MM == 304 || MM == 305 || MM == 602 || MM == 603) Altitude_ft = idp->GetAltitude();
-				else Altitude_ft = STS()->GetAltitude() * MPS2FPS;
-
+				const double Altitude_ft = tapeAltitude;
 
 				const double altScale[][2] = {
+					{-1100.0, 425.0},
+					{-1000.0, 406.5},
+					{-100.0, 73.5},
+					{-50.0, 35.5},
 					{0.0, 0.0},
 					{50.0, -35.5},
 					{100.0, -73.5},
@@ -1022,14 +1073,15 @@ namespace vc {
 
 			//Alpha needle
 			double limitedAlpha = (alpha < -4.0) ? -4.0 : ((alpha > 28.0) ? 28.0 : alpha);
-			if (amiActive) STS()->SetAnimation(anim_needle_alpha, (limitedAlpha + 4.0) / 32.0);
+			if (amiActive) STS()->SetAnimation(anim_needle_alpha, servoPosition(13, (limitedAlpha + 4.0) / 32.0, 0.10));
 
 			//Alt needle
 			if (entryTapes)
 			{
-				double altAcc = idp->GetVacc();
+				double altAcc = tapeAltAccel;
+				// Existing fixed scale is marked only through +/-10 ft/s^2.
 				double limitedAlt = (altAcc < -10.0) ? -10.0 : ((altAcc > 10.0) ? 10.0 : altAcc);
-				STS()->SetAnimation(anim_needle_alt, (limitedAlt + 10.0) / 20.0);
+				STS()->SetAnimation(anim_needle_alt, servoPosition(14, (limitedAlt + 10.0) / 20.0, 0.15));
 			}
 
 			//HSI

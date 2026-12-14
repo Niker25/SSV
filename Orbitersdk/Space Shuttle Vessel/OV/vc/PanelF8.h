@@ -127,6 +127,14 @@ namespace vc
 
 		//AMI
 		DEVMESHHANDLE hF8_dev = nullptr;
+		double tapeServoPosition[15] = {};
+		bool tapeServoInitialized[15] = {};
+		// PASS AMI/AVVI sample-and-hold state (simulation seconds).
+		int tapeSampleMode = -1;
+		double tapeLastTime = 0.0, tapeNextFast = 0.0, tapeNextEAS = 0.0;
+		bool tapeSampleGround = false;
+		double tapeAlpha = 0.0, tapeMach = 0.0, tapeSpeed = 0.0, tapeEAS = 0.0;
+		double tapeHdot = 0.0, tapeAltitude = 0.0, tapeAltAccel = 0.0;
 		// Per-panel ACCEL sample-and-hold state.
 		double accelSampleValue = 0.0;
 		double accelLastSampleTime = 0.0;
