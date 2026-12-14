@@ -542,8 +542,15 @@ namespace vc {
 			STS()->GetGroundspeedVector(FRAME_HORIZON, vel);
 			vel *= MPS2FPS;
 			auto* idp = pCDR1->GetIDP();
-			bool flightDataActive = false;
+			// PASS User's Guide OI-20, Table 4.7-1: normal display availability.
+			const bool ascentTapes = MM == 102 || MM == 103 || MM == 601;
+			const bool entryTapes = MM == 304 || MM == 305 || MM == 602 || MM == 603;
+			const bool amiActive = ascentTapes || entryTapes;
+			const bool avviActive = MM == 101 || ascentTapes || entryTapes;
+			const bool hsiActive = MM == 101 || ascentTapes || entryTapes;
 			bool brgValid = false;
+			bool inertialBearingValid = false;
+			double inertialBearing = 0.0;
 			bool gsValid = false;
 			bool commonBearing = false;
 			double hsiheading, deviation, coursePointer;
@@ -572,12 +579,28 @@ namespace vc {
 
 			attYaw = normalizeAngle(attYaw);
 
+			// Inertial velocity relative to Earth, expressed in local horizon axes.
+			// Use the same coordinate transformation as AerojetDAP.
+			if (MM == 102 || MM == 103 || MM == 601)
+			{
+				VECTOR3 globalPos, globalVel, localVel, horizonVel;
+				STS()->GetGlobalPos(globalPos);
+				STS()->GetRelativeVel(STS()->GetSurfaceRef(), globalVel);
+				STS()->Global2Local(globalPos + globalVel, localVel);
+				STS()->HorizonRot(localVel, horizonVel);
+				if (std::isfinite(horizonVel.x) && std::isfinite(horizonVel.z) &&
+					horizonVel.x * horizonVel.x + horizonVel.z * horizonVel.z > 1.0)
+				{
+					inertialBearing = atan2(horizonVel.x, horizonVel.z) - STS()->GetYaw();
+					inertialBearingValid = true;
+				}
+			}
+
 			switch (MM)
 			{
 			case 101:
 			case 102:
 			case 103:
-				flightDataActive = true;
 				hsiheading = STS()->GetYaw() - idp->GetTargetPlaneHeading();
 				atterr = idp->GetAttitudeErrors_AscentDAP();
 				// Earth-relative velocity heading is undefined at negligible horizontal speed.
@@ -600,7 +623,6 @@ namespace vc {
 				break;
 			case 304:
 			case 602:
-				flightDataActive = true;
 				attYaw = 0;
 				atterr = idp->GetAttitudeErrors_AerojetDAP();
 				hsiheading = atan2(vel.x, vel.z);
@@ -612,7 +634,6 @@ namespace vc {
 				break;
 			case 305:
 			case 603:
-				flightDataActive = true;
 				attYaw = 0;
 				atterr = idp->GetAttitudeErrors_AerojetDAP();
 				commonBearing = idp->GetGlideSlopeDeviationScale() == 1000.0;
@@ -627,7 +648,9 @@ namespace vc {
 					(!commonBearing || !idp->GetGSFlag());
 				break;
 			case 601:
-				flightDataActive = true;
+				hsiheading = STS()->GetYaw() - idp->GetTargetPlaneHeading();
+				if (vel.x * vel.x + vel.z * vel.z > 1.0)
+					coursePointer = STS()->GetYaw() - atan2(vel.x, vel.z);
 				atterr = idp->GetAttitudeErrors_AscentDAP();
 				deviation = 0.5 + (STS()->GetSlipAngle());
 				break;
@@ -684,7 +707,7 @@ namespace vc {
 			};
 			// MCDS simplification: OFF indicates that this major mode does not
 			// support the HSI, rather than physical instrument power loss.
-			setHSIFlag(67, !flightDataActive);
+			setHSIFlag(67, !hsiActive);
 			setHSIFlag(57, !brgValid);
 			setHSIFlag(64, !gsValid);
 			// The SCOM specifies stowage, but not a physical parking direction.
@@ -735,7 +758,90 @@ namespace vc {
 				updateHSIRange(73, secondaryRange);
 			}
 
-			if (!flightDataActive) return;
+			// ACCEL tape units: 10 per g for load factor, ft/s^2 for drag acceleration.
+			auto getVehicleAcceleration = [&](double& acceleration) -> bool
+			{
+				// Orbiter physics proxy for the PASS acceleration output.
+				const double mass = STS()->GetMass();
+				if (mass <= 0.0) return false;
+				const double standardGravity = 9.80665;
+				if (ascentTapes)
+				{
+					VECTOR3 force, weight;
+					STS()->GetForceVector(force);
+					STS()->GetWeightVector(weight);
+					acceleration = length(force - weight) * 10.0 / (mass * standardGravity);
+				}
+				else if (MM == 602 || ((MM == 305 || MM == 603) && !STS()->GroundContact()))
+				{
+					VECTOR3 lift, drag;
+					STS()->GetLiftVector(lift);
+					STS()->GetDragVector(drag);
+					acceleration = (lift.y + drag.y) * 10.0 / (mass * standardGravity);
+				}
+				else
+				{
+					// Drag magnitude, consistent with Entry_UPP; rollout remains a proxy.
+					VECTOR3 drag;
+					STS()->GetDragVector(drag);
+					acceleration = -length(drag) * MPS2FPS / mass;
+				}
+				return std::isfinite(acceleration);
+			};
+			// PASS AMI acceleration output: 6.25 Hz, sample and hold.
+			const double accelSamplePeriod = 0.160;
+			const bool accelOnGround = (MM == 305 || MM == 603) && STS()->GroundContact();
+			if (!amiActive)
+			{
+				accelSampleMode = -1;
+				accelSampleValid = false;
+			}
+			else if (accelSampleMode != MM || accelSampleOnGround != accelOnGround ||
+				simt < accelLastSampleTime || simt >= accelNextSampleTime)
+			{
+				accelSampleValid = getVehicleAcceleration(accelSampleValue);
+				accelSampleMode = MM;
+				accelSampleOnGround = accelOnGround;
+				accelLastSampleTime = simt;
+				accelNextSampleTime = simt + accelSamplePeriod;
+			}
+			const double vehicleAcceleration = accelSampleValue;
+			const bool accelValid = amiActive && accelSampleValid;
+
+			// Tape OFF flags: invalid or unsupported display data, not simulated power loss.
+			// PASS 4.7.4: ALT ACCEL and RDR ALT are not computed in ascent.
+			// RDR ALT: local proxy for SSV radar geometry (gnc/RA.cpp).
+			const bool radarActive = MM == 305 || MM == 603;
+			double radarAltitude = 5000.0;
+			if (radarActive)
+			{
+				const VECTOR3 ofs = STS()->GetOrbiterCoGOffset();
+				const double pitch = STS()->GetPitch();
+				const double cosp = cos(pitch);
+				const double beam = cosp * cos(STS()->GetBank());
+				if (beam > 0.01)
+				{
+					const double height = STS()->GetAltitude(ALTMODE_GROUND)
+						+ (-3.48 + ofs.y) * cosp + (11.53 + ofs.z) * sin(pitch);
+					const double wheels = height / beam * MPS2FPS - 20.0;
+					if (wheels < 5000.0) radarAltitude = wheels > 0.0 ? wheels : 0.0;
+				}
+				if (STS()->GroundContact()) radarAltitude = 0.0;
+			}
+			if (STS()->Get_vis() && hF6_dev)
+			{
+				const bool tapeValid[] = { amiActive, accelValid, amiActive, amiActive,
+					entryTapes, avviActive, avviActive, radarActive };
+				for (DWORD i = 0; i < 8; ++i)
+				{
+					GROUPEDITSPEC edit = {};
+					edit.flags = tapeValid[i] ? GRPEDIT_ADDUSERFLAG : GRPEDIT_DELUSERFLAG;
+					edit.UsrFlag = 3;
+					oapiEditMeshGroup(hF6_dev, 90 + i, &edit);
+				}
+			}
+
+			if (!amiActive && !avviActive && !hsiActive) return;
 
 			// Tapemeters
 			// Alpha
@@ -764,31 +870,20 @@ namespace vc {
 					updateTape(group, originalVtx, originalTV, idx, nVtx, dy);
 				};
 
-			updateAlpha(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, 28.0, 60.0, 255.76f);
-			updateAlpha(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, -4.0, -25.0, -168.2);
+			if (amiActive) updateAlpha(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, 28.0, 60.0, 255.76f);
+			if (amiActive) updateAlpha(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, -4.0, -25.0, -168.2);
 
-			////Accel tapemeter
-			//if (hF6_dev && !accelVtx.empty())
-			//{
-			//	GROUPEDITSPEC ges = {};
-			//	ges.flags = GRPEDIT_VTXTEX;
-			//	ges.nVtx = accelEdit.nVtx;
-
-			//	std::vector<NTVERTEX> vtx = accelVtx;
-			//	double limitedAccel = (alpha < -25.0) ? -25.0 : ((alpha > -4.0) ? -4.0 : alpha);
-			//	float dy = (-200.0f / 2048.0f) * static_cast<float>((limitedAccel + 4.0) / -21.0);
-
-			//	for (DWORD i = 0; i < ges.nVtx; i++)
-			//		vtx[i].tv = accelTV[i] - dy;
-
-			//	ges.Vtx = vtx.data();
-			//	ges.vIdx = accelIdx.data();
-
-			//	oapiEditMeshGroup(hF6_dev, 76, &ges);
-			//}
+			// ACCEL tape: AMI_MCD atlas zero at row 725, approximately 7 pixels per displayed unit.
+			if (accelValid && !accelVtx.empty())
+			{
+				const double limitedAccel = vehicleAcceleration < -50.0 ? -50.0 : (vehicleAcceleration > 100.0 ? 100.0 : vehicleAcceleration);
+				const double zeroOffset = (accelTV[0] + accelTV[2]) * 0.5 - 725.0 / 1719.0;
+				updateTape(76, accelVtx, accelTV, accelIdx, accelEdit.nVtx,
+					static_cast<float>(zeroOffset + limitedAccel * 7.0 / 1719.0));
+			}
 
 			// Mach tapemeter
-			if (hF6_dev && !mVtx.empty())
+			if (amiActive && hF6_dev && !mVtx.empty())
 			{
 
 				VECTOR3 v3vi;
@@ -813,7 +908,7 @@ namespace vc {
 			}
 
 			//KT tapemeter
-			if (hF6_dev && !ktVtx.empty())
+			if (amiActive && hF6_dev && !ktVtx.empty())
 			{
 				double airspeed = sqrt(STS()->GetDynPressure() * PA2PSF) * 17.18; // knots (kt)
 
@@ -824,7 +919,7 @@ namespace vc {
 			}
 
 			//Hdot tapemeter
-			if (hF6_dev && !hdotVtx.empty())
+			if (avviActive && hF6_dev && !hdotVtx.empty())
 			{
 
 				double limitedhdot = (vel.y < -740.0) ? -740.0 : ((vel.y > 740.0) ? 740.0 : vel.y);
@@ -836,7 +931,7 @@ namespace vc {
 			}
 
 			//Alt tapemeter
-			if (hF6_dev && !altVtx.empty())
+			if (avviActive && hF6_dev && !altVtx.empty())
 			{
 				double Altitude_ft;
 				if (MM == 304 || MM == 305 || MM == 602 || MM == 603) Altitude_ft = idp->GetAltitude();
@@ -881,21 +976,48 @@ namespace vc {
 				updateTape(82, altVtx, altTV, altIdx, altEdit.nVtx, -uvOffset);
 			}
 
+			// Radar altitude tape: existing black altitude artwork, calibrated separately.
+			if (radarActive && !rdrVtx.empty())
+			{
+				const double scale[][2] = {
+					{0.0, 1069.0}, {50.0, 1032.0}, {100.0, 995.0},
+					{1000.0, 662.0}, {2000.0, 477.0}, {3000.0, 440.0},
+					{4000.0, 403.0}, {5000.0, 366.0}, {9000.0, 218.0}
+				};
+				double pixel = scale[0][1];
+				for (int i = 1; i < sizeof(scale) / sizeof(scale[0]); ++i)
+				{
+					if (radarAltitude <= scale[i][0])
+					{
+						const double t = (radarAltitude - scale[i-1][0]) / (scale[i][0] - scale[i-1][0]);
+						pixel = scale[i-1][1] + t * (scale[i][1] - scale[i-1][1]);
+						break;
+					}
+				}
+				updateTape(83, rdrVtx, rdrTV, rdrIdx, rdrEdit.nVtx,
+					static_cast<float>((1069.0 - pixel) / 9295.0));
+			}
+
 			//Alpha needle
 			double limitedAlpha = (alpha < -4.0) ? -4.0 : ((alpha > 28.0) ? 28.0 : alpha);
-			STS()->SetAnimation(anim_needle_alpha, (limitedAlpha + 4.0) / 32.0);
+			if (amiActive) STS()->SetAnimation(anim_needle_alpha, (limitedAlpha + 4.0) / 32.0);
 
 			//Alt needle
-			int altAcc = pCDR2->GetIDP()->GetVacc();
-			double limitedAlt = (altAcc < -10.0) ? -10.0 : ((altAcc > 10.0) ? 10.0 : altAcc);
-			STS()->SetAnimation(anim_needle_alt, (limitedAlt + 10.0) / 20.0);
+			if (entryTapes)
+			{
+				double altAcc = pCDR2->GetIDP()->GetVacc();
+				double limitedAlt = (altAcc < -10.0) ? -10.0 : ((altAcc > 10.0) ? 10.0 : altAcc);
+				STS()->SetAnimation(anim_needle_alt, (limitedAlt + 10.0) / 20.0);
+			}
 
 			//HSI
+			if (!hsiActive) return;
 			//Compass Card
 			double gs_scale, primaryBearing, secondaryBearing, gsiDeviation;
 			gs_scale = idp->GetGlideSlopeDeviationScale();
 			primaryBearing = idp->GetPrimaryBearing() * RAD;
-			secondaryBearing = commonBearing ? primaryBearing : idp->GetSecondaryBearing() * RAD;
+			secondaryBearing = inertialBearingValid ? inertialBearing :
+				(commonBearing ? primaryBearing : idp->GetSecondaryBearing() * RAD);
 			gsiDeviation = idp->GetGlideSlopeDeviation();
 
 			hsiheading = normalizeAngle(hsiheading);
@@ -907,7 +1029,7 @@ namespace vc {
 			STS()->SetAnimation(anim_course_pointer, coursePointer / PI2);
 			STS()->SetAnimation(anim_hsi_cdi, deviation);
 			if (brgValid) STS()->SetAnimation(anim_primary_bearing, primaryBearing / PI2);
-			if (brgValid) STS()->SetAnimation(anim_secondary_bearing, secondaryBearing / PI2);
+			if (brgValid || inertialBearingValid) STS()->SetAnimation(anim_secondary_bearing, secondaryBearing / PI2);
 			if (gsValid) STS()->SetAnimation(anim_needle_gs, max(0.0, min(1.0, (gs_scale - gsiDeviation) / (gs_scale * 2))));
 		}
 	}
@@ -925,6 +1047,7 @@ namespace vc {
 			MESHGROUP* gKT = oapiMeshGroup(GetVCMeshHandle(), 78);
 			MESHGROUP* gHdot = oapiMeshGroup(GetVCMeshHandle(), 81);
 			MESHGROUP* gAlt = oapiMeshGroup(GetVCMeshHandle(), 82);
+			MESHGROUP* gRdr = oapiMeshGroup(GetVCMeshHandle(), 83);
 
 			if (!hF6_dev || !gAlpha1 || !gAlpha2 || !gAccel || !gM || !gKT || !gHdot || !gAlt) return;
 
@@ -953,6 +1076,7 @@ namespace vc {
 			initVTX(gKT, ktVtx, ktTV, ktIdx, ktEdit);
 			initVTX(gHdot, hdotVtx, hdotTV, hdotIdx, hdotEdit);
 			initVTX(gAlt, altVtx, altTV, altIdx, altEdit);
+			if (gRdr) initVTX(gRdr, rdrVtx, rdrTV, rdrIdx, rdrEdit);
 		}
 	}
 }

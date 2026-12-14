@@ -127,10 +127,17 @@ namespace vc
 
 		//AMI
 		DEVMESHHANDLE hF8_dev = nullptr;
-		std::vector<NTVERTEX> alpha1Vtx, alpha2Vtx, accelVtx, mVtx, ktVtx, hdotVtx, altVtx;
-		std::vector<WORD> alpha1Idx, alpha2Idx, accelIdx, mIdx, ktIdx, hdotIdx, altIdx;
-		std::vector<float> alpha1TV, alpha2TV, accelTV, mTV, ktTV, hdotTV, altTV;
-		GROUPEDITSPEC alpha1Edit = {}, alpha2Edit = {}, accelEdit = {}, mEdit = {}, ktEdit = {}, hdotEdit = {}, altEdit = {};
+		// Per-panel ACCEL sample-and-hold state.
+		double accelSampleValue = 0.0;
+		double accelLastSampleTime = 0.0;
+		double accelNextSampleTime = 0.0;
+		int accelSampleMode = -1;
+		bool accelSampleOnGround = false;
+		bool accelSampleValid = false;
+		std::vector<NTVERTEX> alpha1Vtx, alpha2Vtx, accelVtx, mVtx, ktVtx, hdotVtx, altVtx, rdrVtx;
+		std::vector<WORD> alpha1Idx, alpha2Idx, accelIdx, mIdx, ktIdx, hdotIdx, altIdx, rdrIdx;
+		std::vector<float> alpha1TV, alpha2TV, accelTV, mTV, ktTV, hdotTV, altTV, rdrTV;
+		GROUPEDITSPEC alpha1Edit = {}, alpha2Edit = {}, accelEdit = {}, mEdit = {}, ktEdit = {}, hdotEdit = {}, altEdit = {}, rdrEdit = {};
 
 		UINT anim_needle_alpha = -1, anim_needle_alt = -1;
 		MGROUP_TRANSFORM* mgr_needle_alpha = nullptr, * mgr_needle_alt = nullptr;
