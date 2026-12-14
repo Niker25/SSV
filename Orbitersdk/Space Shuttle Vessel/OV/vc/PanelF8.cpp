@@ -651,20 +651,46 @@ namespace vc {
 			STS()->SetAnimation(anim_adiY, attYaw / 360.0 * DEG);
 
 			// Rate needles
+			// Entry/TAEM rates are supplied by the Aerojet DAP in display axes.
+			const VECTOR3 adiRates = entryTapes ? idp->GetRates() : av;
 			int adirate = idp->GetADIRate();
 			double maxRate = (adirate == 1) ? 5.0 : (adirate == 2) ? 10.0 : 1.0;
 
-			STS()->SetAnimation(anim_needle_RollRateCDR, max(0.0, min(1.0, 0.5 + av.z / (2.0 * maxRate))));
-			STS()->SetAnimation(anim_needle_PitchRateCDR, max(0.0, min(1.0, 0.5 + -av.x / (2.0 * maxRate))));
-			STS()->SetAnimation(anim_needle_YawRateCDR, max(0.0, min(1.0, 0.5 + av.y / (2.0 * maxRate))));
+			STS()->SetAnimation(anim_needle_RollRateCDR, max(0.0, min(1.0, 0.5 + adiRates.z / (2.0 * maxRate))));
+			STS()->SetAnimation(anim_needle_PitchRateCDR, max(0.0, min(1.0, 0.5 + -adiRates.x / (2.0 * maxRate))));
+			STS()->SetAnimation(anim_needle_YawRateCDR, max(0.0, min(1.0, 0.5 + adiRates.y / (2.0 * maxRate))));
 
 			// Error needles
 			int adierr = idp->GetADIError();
-			double maxRate2 = (adierr == 1) ? 5.0 : (adierr == 2) ? 10.0 : 1.0;
+			const double angularErrorScale = (adierr == 1) ? 5.0 : (adierr == 2) ? 10.0 : 1.0;
+			double rollErrorScale = angularErrorScale;
+			double pitchErrorScale = angularErrorScale;
+			double yawErrorScale = angularErrorScale;
+			double pitchError = atterr.x;
+			// SCOM 2.7-7: mechanical ADI error full-scale deflections.
+			if (entryTapes)
+			{
+				yawErrorScale = 2.5;
+				if ((MM == 305 || MM == 603) && idp->GetWOW())
+				{
+					rollErrorScale = (adierr == 2) ? 20.0 : angularErrorScale;
+					// Existing AerojetDAP pitch output is the slapdown rate error.
+				}
+				else
+				{
+					rollErrorScale = (adierr == 0) ? 10.0 : 25.0;
+					if (MM == 305 || MM == 603)
+					{
+						pitchError = idp->GetNZError();
+						pitchErrorScale = (adierr == 0) ? 0.5 : 1.25;
+					}
+					// MM602 alpha/NZ transition remains unimplemented in the DAP.
+				}
+			}
 
-			STS()->SetAnimation(anim_needle_RollErrorCDR, max(0.0, min(1.0, 0.5 + atterr.z / (2.0 * maxRate2))));
-			STS()->SetAnimation(anim_needle_PitchErrorCDR, max(0.0, min(1.0, 0.5 + -atterr.x / (2.0 * maxRate2))));
-			STS()->SetAnimation(anim_needle_YawErrorCDR, max(0.0, min(1.0, 0.5 + atterr.y / (2.0 * maxRate2))));
+			STS()->SetAnimation(anim_needle_RollErrorCDR, max(0.0, min(1.0, 0.5 + atterr.z / (2.0 * rollErrorScale))));
+			STS()->SetAnimation(anim_needle_PitchErrorCDR, max(0.0, min(1.0, 0.5 + -pitchError / (2.0 * pitchErrorScale))));
+			STS()->SetAnimation(anim_needle_YawErrorCDR, max(0.0, min(1.0, 0.5 + atterr.y / (2.0 * yawErrorScale))));
 
 			//HYDRAULIC
 			unsigned short Qty[3];
