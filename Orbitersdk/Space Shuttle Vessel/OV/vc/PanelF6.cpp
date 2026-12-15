@@ -972,15 +972,11 @@ namespace vc {
 			if (amiActive && hF6_dev && !mVtx.empty())
 			{
 
-				// Existing artwork: Mach 0-4, then 4K-26K ft/s.
-				// 4K is one 72-pixel graduation beyond Mach 4.
-				const double mach = max(0.0, tapeMach);
-				double dy = mach <= 4.0 ? 359.5 * mach :
-					1510.0 + (max(4000.0, min(26000.0, tapeSpeed)) - 4000.0) * 0.36;
-				dy = max(0.0, min(9430.0, dy));
-
-				float uvOffset = static_cast<float>(dy / 9845);
-
+				// SCOM 2.7-14: above 2500 ft/s the displayed Mach channel is VREL/1000.
+				// The single continuous scale changes units at 4K; full range is 0 to 27.
+				const double displayValue = tapeSpeed > 2500.0 ? tapeSpeed / 1000.0 : tapeMach;
+				const double limitedValue = max(0.0, min(27.0, displayValue));
+				const float uvOffset = static_cast<float>(-limitedValue * 315.957614614 / 9845.0);
 				updateTape(77, mVtx, mTV, mIdx, mEdit.nVtx, uvOffset);
 			}
 
