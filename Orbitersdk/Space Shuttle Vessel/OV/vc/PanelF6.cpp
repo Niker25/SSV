@@ -1006,51 +1006,25 @@ namespace vc {
 				updateTape(81, hdotVtx, hdotTV, hdotIdx, hdotEdit.nVtx, dy);
 			}
 
-			//Alt tapemeter
+			// ALT tape: revised Alt_MCD.dds (60 x 9295), increasing altitude upwards.
+			// Zero (row 8557) is aligned with the fixed lubber line in the mesh.
 			if (avviActive && hF6_dev && !altVtx.empty())
 			{
-				const double Altitude_ft = tapeAltitude;
+				const double maxAltitude = 165.0 * (1852.0 / 0.3048);
+				const double altitude = max(-1100.0, min(maxAltitude, tapeAltitude));
 
-				const double altScale[][2] = {
-					{-1100.0, 425.0},
-					{-1000.0, 406.5},
-					{-100.0, 73.5},
-					{-50.0, 35.5},
-					{0.0, 0.0},
-					{50.0, -35.5},
-					{100.0, -73.5},
-					{1000.0, -406.5},
-					{1200.0, -444.5},
-					{2000.0, -593.0},
-					{3000.0, -628.5},
-					{100000.0, -4218.5},
-					{250000.0, -4363.8},
-					{400000.0, -4808.23},
-					{70.0 * 6076.11549, -4957.45},
-					{165.0 * 6076.11549, -7769.5}
-				};
+				// Piecewise-linear pixel offset matching the revised artwork.
+				// Positive offsets move the UV window toward the higher-altitude markings.
+				double offset;
+				if (altitude < -100.0) offset = -74.0 + (altitude + 100.0) * 0.37;
+				else if (altitude < 0.0) offset = altitude * 0.74;
+				else if (altitude <= 500.0) offset = altitude * 0.555;
+				else if (altitude <= 1500.0) offset = 277.5 + (altitude - 500.0) * 0.37;
+				else if (altitude <= 100000.0) offset = 647.5 + (altitude - 1500.0) * 0.037;
+				else offset = 4292.0 + (altitude - 100000.0) * 0.0044;
 
-				const int n = sizeof(altScale) / sizeof(altScale[0]);
-				double dy = altScale[n - 1][1];
-
-				if (Altitude_ft <= altScale[0][0])
-					dy = altScale[0][1];
-				else
-				{
-					for (int i = 1; i < n; i++)
-					{
-						if (Altitude_ft <= altScale[i][0])
-						{
-							double t = (Altitude_ft - altScale[i - 1][0]) / (altScale[i][0] - altScale[i - 1][0]);
-							dy = altScale[i - 1][1] + t * (altScale[i][1] - altScale[i - 1][1]);
-							break;
-						}
-					}
-				}
-
-				float uvOffset = -static_cast<float>(dy / 9295.0);
-
-				updateTape(82, altVtx, altTV, altIdx, altEdit.nVtx, -uvOffset);
+				updateTape(82, altVtx, altTV, altIdx, altEdit.nVtx,
+					static_cast<float>(offset / 9295.0));
 			}
 
 			// Radar altitude tape: dedicated AltRdr_MCD.dds (60 x 2048).
