@@ -418,7 +418,9 @@ namespace vc {
 
 		//Alt needle
 		static UINT needle_alt[1] = { 87 };
-		mgr_needle_alt = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_alt, 1, _V(0, 0.04019, 0.01067) * 2);
+		// ALT ACCEL: +/-13.3 ft/s^2 mechanical range, 6.67 ft/s^2 per inch (SCOM).
+		mgr_needle_alt = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_alt, 1,
+			_V(0, 0.965927, 0.258814) * (2.0 * 13.3 * 0.0254 / 6.67));
 		anim_needle_alt = STS()->CreateAnimation(0.5);
 		STS()->AddAnimationComponent(anim_needle_alt, 0, 1, mgr_needle_alt);
 
@@ -1077,9 +1079,9 @@ namespace vc {
 			if (entryTapes)
 			{
 				double altAcc = tapeAltAccel;
-				// Existing fixed scale is marked only through +/-10 ft/s^2.
-				double limitedAlt = (altAcc < -10.0) ? -10.0 : ((altAcc > 10.0) ? 10.0 : altAcc);
-				STS()->SetAnimation(anim_needle_alt, servoPosition(14, (limitedAlt + 10.0) / 20.0, 0.15));
+				// PASS command limit is +/-12.75 ft/s^2; mechanical scale is +/-13.3.
+				const double limitedAlt = max(-12.75, min(12.75, altAcc));
+				STS()->SetAnimation(anim_needle_alt, servoPosition(14, (limitedAlt + 13.3) / 26.6, 0.15));
 			}
 
 			//HSI
