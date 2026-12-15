@@ -809,6 +809,7 @@ namespace vc {
 			}
 
 			// ACCEL tape units: 10 per g for load factor, ft/s^2 for drag acceleration.
+			const bool accelOnGround = (MM == 305 || MM == 603) && idp->GetWOW();
 			auto getVehicleAcceleration = [&](double& acceleration) -> bool
 			{
 				// Orbiter physics proxy for the PASS acceleration output.
@@ -822,7 +823,7 @@ namespace vc {
 					STS()->GetWeightVector(weight);
 					acceleration = length(force - weight) * 10.0 / (mass * standardGravity);
 				}
-				else if (MM == 602 || ((MM == 305 || MM == 603) && !STS()->GroundContact()))
+				else if (MM == 602 || ((MM == 305 || MM == 603) && !accelOnGround))
 				{
 					VECTOR3 lift, drag;
 					STS()->GetLiftVector(lift);
@@ -841,7 +842,6 @@ namespace vc {
 			// PASS AMI acceleration output: 6.25 Hz, sample and hold.
 			constexpr bool useSampledTapeServos = true; // false: continuous, unsmoothed drive
 			const double accelSamplePeriod = 0.160;
-			const bool accelOnGround = (MM == 305 || MM == 603) && STS()->GroundContact();
 			if (!amiActive)
 			{
 				accelSampleMode = -1;
@@ -981,13 +981,14 @@ namespace vc {
 			if (amiActive) updateAlpha(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, 28.0, 60.0, 255.76f);
 			if (amiActive) updateAlpha(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, -4.0, -25.0, -168.2);
 
-			// ACCEL tape: AMI_MCD atlas zero at row 725, approximately 7 pixels per displayed unit.
+			// ACCEL tape: SCOM -50 to +100, with a 2:1 graduation spacing change at zero.
+			// Revised AMI_MCD zero is row 850, aligned to the actual lubber line by mesh UVs.
 			if (accelValid && !accelVtx.empty())
 			{
-				const double limitedAccel = vehicleAcceleration < -50.0 ? -50.0 : (vehicleAcceleration > 100.0 ? 100.0 : vehicleAcceleration);
-				const double zeroOffset = (accelTV[0] + accelTV[2]) * 0.5 - 725.0 / 1719.0;
+				const double limitedAccel = max(-50.0, min(100.0, vehicleAcceleration));
+				const double pitch = limitedAccel >= 0.0 ? 6.148162497 : 12.296324994;
 				updateTape(76, accelVtx, accelTV, accelIdx, accelEdit.nVtx,
-					static_cast<float>(zeroOffset + limitedAccel * 7.0 / 1719.0));
+					static_cast<float>(limitedAccel * pitch / 1719.0));
 			}
 
 			// Mach tapemeter
