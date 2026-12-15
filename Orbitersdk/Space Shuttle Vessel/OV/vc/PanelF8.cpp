@@ -1015,16 +1015,21 @@ namespace vc {
 				updateTape(78, ktVtx, ktTV, ktIdx, ktEdit.nVtx, dy);
 			}
 
-			//Hdot tapemeter
+			// ALT RATE tape: revised AltRate_MCD.dds (60 x 5120).
+			// Zero (row 2560) is aligned with the fixed lubber line in the mesh.
 			if (avviActive && hF8_dev && !hdotVtx.empty())
 			{
+				const double rate = max(-2940.0, min(2940.0, tapeHdot));
+				const double magnitude = fabs(rate);
 
-				// Existing artwork ends at +/-740 ft/s; do not relabel its graduations.
-				double limitedhdot = max(-740.0, min(740.0, tapeHdot));
-				float dy = (limitedhdot >= 0.0)
-					? (5325.0f / 10860.0f) * static_cast<float>(limitedhdot / 740.0)
-					: -(5331.0f / 10860.0f) * static_cast<float>(-limitedhdot / 740.0);
+				// Fine scale through +/-740 ft/s, coarse scale beyond it.
+				const double offset = (magnitude <= 740.0)
+					? magnitude * 1.85
+					: 1369.0 + (magnitude - 740.0) * 0.296;
 
+				// Increasing UV is the white climb region; decreasing UV is black descent.
+				// updateTape subtracts dy from the original texture coordinate.
+				const float dy = static_cast<float>((rate >= 0.0 ? -offset : offset) / 5120.0);
 				updateTape(81, hdotVtx, hdotTV, hdotIdx, hdotEdit.nVtx, dy);
 			}
 
