@@ -1075,26 +1075,19 @@ namespace vc {
 				updateTape(82, altVtx, altTV, altIdx, altEdit.nVtx, -uvOffset);
 			}
 
-			// Radar altitude tape: existing black altitude artwork, calibrated separately.
+			// Radar altitude tape: dedicated AltRdr_MCD.dds (60 x 2048).
+			// The mesh places the zero marking (row 1625) on the fixed lubber line.
 			if (radarActive && !rdrVtx.empty())
 			{
-				const double scale[][2] = {
-					{0.0, 1069.0}, {50.0, 1032.0}, {100.0, 995.0},
-					{1000.0, 662.0}, {2000.0, 477.0}, {3000.0, 440.0},
-					{4000.0, 403.0}, {5000.0, 366.0}, {9000.0, 218.0}
-				};
-				double pixel = scale[0][1];
-				for (int i = 1; i < sizeof(scale) / sizeof(scale[0]); ++i)
-				{
-					if (radarAltitude <= scale[i][0])
-					{
-						const double t = (radarAltitude - scale[i-1][0]) / (scale[i][0] - scale[i-1][0]);
-						pixel = scale[i-1][1] + t * (scale[i][1] - scale[i-1][1]);
-						break;
-					}
-				}
+				const double altitude = max(0.0, min(9000.0, radarAltitude));
+				// Match the artwork's three piecewise-linear scale segments.
+				double offset;
+				if (altitude <= 500.0) offset = altitude * 1.11;
+				else if (altitude <= 1500.0) offset = 555.0 + (altitude - 500.0) * 0.37;
+				else offset = 925.0 + (altitude - 1500.0) * 0.037;
+
 				updateTape(83, rdrVtx, rdrTV, rdrIdx, rdrEdit.nVtx,
-					static_cast<float>((1069.0 - pixel) / 9295.0));
+					static_cast<float>(offset / 2048.0));
 			}
 
 			//Alpha needle
