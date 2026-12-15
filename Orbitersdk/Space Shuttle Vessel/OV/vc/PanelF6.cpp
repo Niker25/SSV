@@ -933,7 +933,7 @@ namespace vc {
 				// Radar altitude is continuously driven; its sampling rate is unverified.
 				if (group != 83)
 				{
-					const double tau = group == 76 ? 0.25 : (group == 78 ? 0.30 : (group == 81 ? 0.15 : 0.10));
+					const double tau = group == 76 ? 0.25 : (group == 78 ? 0.50 : (group == 81 ? 0.15 : 0.10));
 					dy = static_cast<float>(servoPosition(group - 76, dy, tau));
 				}
 				std::vector<NTVERTEX> vtx = originalVtx;
@@ -990,7 +990,9 @@ namespace vc {
 				double airspeed = tapeEAS; // knots (kt)
 
 				double limitedkt = (airspeed < 0.0) ? 0.0 : ((airspeed > 500) ? 500 : airspeed);
-				float dy = (-3600.0f / 4069.0f) * static_cast<float>((limitedkt + 0.0) / 500);
+				// SCOM EAS: 1 inch per 10 knots. Revised KT_MCD texture has 6.714094 pixels/kt.
+				// Higher readings are below zero on the artwork; move the UV window down.
+				const float dy = static_cast<float>(-limitedkt * 6.714094 / 4069.0);
 
 				updateTape(78, ktVtx, ktTV, ktIdx, ktEdit.nVtx, dy);
 			}
