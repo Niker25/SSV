@@ -494,8 +494,8 @@ namespace vc {
 		ach_compass_card = STS()->AddAnimationComponent(anim_compass_card, 0, 1, mgr_compass_card);
 
 		//Course Pointer
-		static UINT course_pointer[4] = { 59, 60, 62, 63 };
-		mgr_course_pointer = new MGROUP_ROTATE(GetVCMeshIndex(), course_pointer, 4, _V(0.61764, 2.060758, 14.703392), _V(0.000000, -0.258858, 0.965914), (float)(RAD * 360));
+		static UINT course_pointer[5] = {59, 60, 62, 63, 111}; // CDI flag rotates with the course assembly
+		mgr_course_pointer = new MGROUP_ROTATE(GetVCMeshIndex(), course_pointer, 5, _V(0.61764, 2.060758, 14.703392), _V(0.000000, -0.258858, 0.965914), (float)(RAD * 360));
 		anim_course_pointer = STS()->CreateAnimation(0.0);
 		ach_course_pointer = STS()->AddAnimationComponent(anim_course_pointer, 0, 1, mgr_course_pointer);
 
@@ -585,7 +585,7 @@ namespace vc {
 			// full-scale deflection to the actual dot positions and end stops.
 			auto getCDIPosition = [](double angle, double fullScale) -> double
 			{
-				if (!std::isfinite(angle)) return 0.5;
+				if (!std::isfinite(angle)) return angle;
 				constexpr double innerDot = 0.538;
 				const double dots = min(2.0, 2.0 * fabs(angle) / fullScale);
 				const double travel = (dots <= 1.0) ? dots * innerDot :
@@ -596,7 +596,9 @@ namespace vc {
 			auto getAscentCDI = [&]() -> double
 			{
 				// The estimated sideslip has no meaning at negligible relative speed.
-				if (length(vel) <= 1.0) return 0.5;
+				const double speed = length(vel);
+				if (!std::isfinite(speed)) return speed;
+				if (speed <= 1.0) return 0.5;
 				return getCDIPosition(STS()->GetSlipAngle() * DEG, 5.0);
 			};
 			// Inertial velocity relative to Earth, expressed in local horizon axes.
@@ -794,6 +796,11 @@ namespace vc {
 			setHSIFlag(67, !hsiActive);
 			setHSIFlag(57, !brgValid);
 			setHSIFlag(64, !gsValid);
+			// FSSR Fig. 3.14.2-2 and JSC-23266 Table 2-V: CDI is
+			// independent of BRG/GS, with a valid centered value in ENTRY.
+			// SSV has no separate area-nav CDI validity bit; use supported mode
+			// and finite deviation input, not the bearing or glide-slope flags.
+			const bool cdiValid = hsiActive && std::isfinite(deviation);
 			// JSC-23266 (Basic), 2.11.2: the GS pointer is stowed in
 			// ENTRY and drops into view at TAEM interface. In approach
 			// the invalid pointer remains visible and returns to zero.
@@ -804,6 +811,8 @@ namespace vc {
 				edit.flags = (hsiActive && !gsStowed) ? GRPEDIT_DELUSERFLAG : GRPEDIT_ADDUSERFLAG;
 				edit.UsrFlag = 3;
 				oapiEditMeshGroup(hF8_dev, 102, &edit);
+				edit.flags = cdiValid ? GRPEDIT_ADDUSERFLAG : GRPEDIT_DELUSERFLAG;
+				oapiEditMeshGroup(hF8_dev, 111, &edit);
 			}
 
 			// Update the retained digits even when the VC is not visible.
@@ -969,7 +978,7 @@ namespace vc {
 
 			pHSIState->Drive(HS::HEADING, hsiheading / PI2, simdt);
 			pHSIState->Drive(HS::COURSE, coursePointer / PI2, simdt);
-			pHSIState->Drive(HS::CDI, deviation, simdt);
+			if (cdiValid) pHSIState->Drive(HS::CDI, deviation, simdt);
 			// Nominal ascent does not drive the stationary primary bearing.
 			if (entryTapes && brgValid) pHSIState->Drive(HS::PRIMARY, primaryBearing / PI2, simdt);
 			if ((entryTapes && brgValid) || inertialBearingValid) pHSIState->Drive(HS::SECONDARY, secondaryBearing / PI2, simdt);
