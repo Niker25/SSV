@@ -551,6 +551,10 @@ namespace vc {
 			STS()->GetGroundspeedVector(FRAME_HORIZON, vel);
 			vel *= MPS2FPS;
 
+			// Earth-centered inertial velocity, shared by the HSI and AMI.
+			VECTOR3 inertialVelocity = _V(0, 0, 0);
+			if (ascentTapes) STS()->GetRelativeVel(STS()->GetSurfaceRef(), inertialVelocity);
+
 			// ADI attitude
 			double attRoll = STS()->GetBank();
 			double attPitch = STS()->GetPitch();
@@ -688,10 +692,9 @@ namespace vc {
 			// Use the same coordinate transformation as AerojetDAP.
 			if (ascentTapes)
 			{
-				VECTOR3 globalPos, globalVel, localVel, horizonVel;
+				VECTOR3 globalPos, localVel, horizonVel;
 				STS()->GetGlobalPos(globalPos);
-				STS()->GetRelativeVel(STS()->GetSurfaceRef(), globalVel);
-				STS()->Global2Local(globalPos + globalVel, localVel);
+				STS()->Global2Local(globalPos + inertialVelocity, localVel);
 				STS()->HorizonRot(localVel, horizonVel);
 				if (std::isfinite(horizonVel.x) && std::isfinite(horizonVel.z) &&
 					horizonVel.x * horizonVel.x + horizonVel.z * horizonVel.z > 1.0)
@@ -908,7 +911,12 @@ namespace vc {
 			// commands with first-order hold (FSSR 3.15).
 			using TS = MCDSTapeState;
 			const bool tapeGround = terminal && STS()->GroundContact();
-			const double speed = flightTapes ? STS()->GetAirspeed() * MPS2FPS : 0.0;
+			// TD358A 6-19: M/VEL uses Earth-relative velocity in MM102 and
+			// inertial velocity in MM103 and MM601 before powered pitcharound.
+			// PPA is not implemented in SSV; use VI in MM601, as in MEDS.
+			const bool inertialMVEL = MM == 103 || MM == 601;
+			const double speed = inertialMVEL ? length(inertialVelocity) * MPS2FPS :
+				(flightTapes ? STS()->GetAirspeed() * MPS2FPS : 0.0);
 			const bool velocityScale = speed > 2500.0;
 			pTapeState->BeginCommands(simt, MM, tapeGround, terminalWOW, velocityScale);
 			constexpr double fastPeriod = 0.160;
