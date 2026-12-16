@@ -917,7 +917,7 @@ namespace vc {
 			{
 				// Radar FOH is not established; sample the existing proxy directly.
 				const double radar = pTapeState->Command(TS::RDR_ALT, radarAltitude, 0.080, false);
-				pTapeState->Drive(TS::RDR_ALT, TS::RadarOffset(max(0.0, min(9000.0, radar))), simdt, 0.0, false);
+				pTapeState->Drive(TS::RDR_ALT, TS::RadarOffset(max(0.0, min(9000.0, radar))), simdt, 0.0, true);
 			}
 
 			ApplyTapePositions();
@@ -1023,6 +1023,12 @@ namespace vc {
 			initVTX(gHdot, hdotVtx, hdotTV, hdotIdx, hdotEdit);
 			initVTX(gAlt, altVtx, altTV, altIdx, altEdit);
 			if (gRdr) initVTX(gRdr, rdrVtx, rdrTV, rdrIdx, rdrEdit);
+			pTapeState->CalibrateTape(MCDSTapeState::ACCEL, gAccel);
+			pTapeState->CalibrateTape(MCDSTapeState::MVEL, gM);
+			pTapeState->CalibrateTape(MCDSTapeState::EAS, gKT);
+			pTapeState->CalibrateTape(MCDSTapeState::ALT_RATE, gHdot);
+			pTapeState->CalibrateTape(MCDSTapeState::ALT, gAlt);
+			pTapeState->CalibrateTape(MCDSTapeState::RDR_ALT, gRdr);
 			ApplyTapePositions();
 		}
 	}
