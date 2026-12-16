@@ -42,7 +42,11 @@ namespace gnc
 
 	void RadarAltimeter::OnPostStep( double simt, double simdt, double mjd )
 	{
-		if (power == false) return;
+		if (power == false)
+		{
+			data = 0;
+			return;
+		}
 
 		// calc alt (assumes the beam target is at the same elevation as what is directly below the vehicle)
 		double tmp_alt = STS()->GetAltitude( ALTMODE_GROUND );

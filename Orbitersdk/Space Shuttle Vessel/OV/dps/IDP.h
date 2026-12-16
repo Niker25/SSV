@@ -251,6 +251,7 @@ namespace dps
 		double GetTargetPlaneHeading( void ) const;
 		bool GetFCSmode( void ) const;
 		double GetAltitude( void ) const;
+		bool GetRadarAltitude( bool commander, double& altitude ) const;
 		double GetAltitudeRate( void ) const;
 		double GetVrel( void ) const;
 		double GetSelectedRunwayRange( void ) const;

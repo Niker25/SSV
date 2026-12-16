@@ -849,24 +849,8 @@ namespace vc {
 
 			// Tape OFF flags: invalid or unsupported display data, not simulated power loss.
 			// PASS 4.7.4: ALT ACCEL and RDR ALT are not computed in ascent.
-			// RDR ALT: local proxy for SSV radar geometry (gnc/RA.cpp).
-			const bool radarActive = MM == 305 || MM == 603;
-			double radarAltitude = 5000.0;
-			if (radarActive)
-			{
-				const VECTOR3 ofs = STS()->GetOrbiterCoGOffset();
-				const double pitch = STS()->GetPitch();
-				const double cosp = cos(pitch);
-				const double beam = cosp * cos(STS()->GetBank());
-				if (beam > 0.01)
-				{
-					const double height = STS()->GetAltitude(ALTMODE_GROUND)
-						+ (-3.48 + ofs.y) * cosp + (11.53 + ofs.z) * sin(pitch);
-					const double wheels = height / beam * MPS2FPS - 20.0;
-					if (wheels < 5000.0) radarAltitude = wheels > 0.0 ? wheels : 0.0;
-				}
-				if (STS()->GroundContact()) radarAltitude = 0.0;
-			}
+			double radarAltitude = 0.0;
+			const bool radarActive = (MM == 305 || MM == 603) && idp->GetRadarAltitude(false, radarAltitude);
 			if (STS()->Get_vis() && hF8_dev)
 			{
 				const bool tapeValid[] = { amiActive, accelValid, amiActive, amiActive,
@@ -915,7 +899,7 @@ namespace vc {
 			}
 			if (radarActive)
 			{
-				// Radar FOH is not established; sample the existing proxy directly.
+				// Radar FOH is not established; sample selected radar data directly.
 				const double radar = pTapeState->Command(TS::RDR_ALT, radarAltitude, 0.080, false);
 				pTapeState->Drive(TS::RDR_ALT, TS::RadarOffset(max(0.0, min(9000.0, radar))), simdt, 0.0, true);
 			}
