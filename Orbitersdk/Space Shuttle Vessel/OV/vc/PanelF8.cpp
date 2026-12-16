@@ -17,6 +17,7 @@ Date         Developer
 ********************************************/
 #include "PanelF8.h"
 #include "MCDSTapeState.h"
+#include <limits>
 #include <cmath>
 #include "MDU.h"
 #include "StandardSwitch.h"
@@ -843,25 +844,8 @@ namespace vc {
 				}
 				return std::isfinite(acceleration);
 			};
-			// PASS AMI acceleration output: 6.25 Hz, sample and hold.
-			constexpr bool useSampledTapeServos = true; // false: continuous, unsmoothed drive
-			const double accelSamplePeriod = 0.160;
-			if (!amiActive)
-			{
-				accelSampleMode = -1;
-				accelSampleValid = false;
-			}
-			else if (!useSampledTapeServos || accelSampleMode != MM || accelSampleOnGround != accelOnGround ||
-				simt < accelLastSampleTime || simt >= accelNextSampleTime)
-			{
-				accelSampleValid = getVehicleAcceleration(accelSampleValue);
-				accelSampleMode = MM;
-				accelSampleOnGround = accelOnGround;
-				accelLastSampleTime = simt;
-				accelNextSampleTime = simt + accelSamplePeriod;
-			}
-			const double vehicleAcceleration = accelSampleValue;
-			const bool accelValid = amiActive && accelSampleValid;
+			double vehicleAcceleration = 0.0;
+			const bool accelValid = amiActive && getVehicleAcceleration(vehicleAcceleration);
 
 			// Tape OFF flags: invalid or unsupported display data, not simulated power loss.
 			// PASS 4.7.4: ALT ACCEL and RDR ALT are not computed in ascent.
@@ -896,61 +880,45 @@ namespace vc {
 				}
 			}
 
-			// PASS: AMI/AVVI fast data 6.25 Hz; EAS 1.04 Hz.
-			// Refresh on mode changes, touchdown and simulation time reversal.
-			const bool tapeGround = (MM == 305 || MM == 603) && STS()->GroundContact();
-			if (!amiActive && !avviDynamic) tapeSampleMode = -1;
-			else
-			{
-				const bool reset = tapeSampleMode != MM || tapeSampleGround != tapeGround || simt < tapeLastTime;
-				if (!useSampledTapeServos || reset || simt >= tapeNextFast)
-				{
-					if (amiActive)
-					{
-						tapeAlpha = max(-18.0, min(60.0, STS()->GetAOA() * DEG));
-						tapeMach = STS()->GetMachNumber();
-						tapeSpeed = STS()->GetAirspeed() * MPS2FPS;
-					}
-					if (avviDynamic)
-					{
-						tapeHdot = vel.y;
-						tapeAltitude = entryTapes ? idp->GetAltitude() : STS()->GetAltitude() * MPS2FPS;
-						if (entryTapes) tapeAltAccel = idp->GetVacc();
-					}
-					tapeNextFast = reset ? simt + 0.160 : tapeNextFast + (floor((simt - tapeNextFast) / 0.160) + 1.0) * 0.160;
-				}
-				if (amiActive && (!useSampledTapeServos || reset || simt >= tapeNextEAS))
-				{
-					const double period = 1.0 / 1.04;
-					tapeEAS = tapeGround ? length(vel) / 1.687809857 : sqrt(max(0.0, STS()->GetDynPressure() * PA2PSF)) * 17.18;
-					tapeNextEAS = reset ? simt + period : tapeNextEAS + (floor((simt - tapeNextEAS) / period) + 1.0) * period;
-				}
-				tapeSampleMode = MM;
-				tapeSampleGround = tapeGround;
-				tapeLastTime = simt;
-			}
-			// Advance only valid display channels. Retain the actual displayed
-			// positions across invalid modes, including visual recreation and saves.
+			// Retain the existing source-rate model, but issue common 12.5 Hz
+			// commands with first-order hold (FSSR 3.15).
 			using TS = MCDSTapeState;
+			const bool tapeGround = (MM == 305 || MM == 603) && STS()->GroundContact();
+			const double speed = STS()->GetAirspeed() * MPS2FPS;
+			const bool velocityScale = speed > 2500.0;
+			pTapeState->BeginCommands(simt, MM, tapeGround, accelOnGround, velocityScale);
+			constexpr double fastPeriod = 0.160;
 			if (amiActive)
 			{
-				pTapeState->Drive(TS::ALPHA, tapeAlpha, simdt, 0.10, useSampledTapeServos);
-				const double displayValue = tapeSpeed > 2500.0 ? tapeSpeed / 1000.0 : tapeMach;
-				pTapeState->Drive(TS::MVEL, TS::MachOffset(max(0.0, min(27.0, displayValue))), simdt, 0.10, useSampledTapeServos);
-				pTapeState->Drive(TS::EAS, TS::EASOffset(max(0.0, min(500.0, tapeEAS))), simdt, 0.50, useSampledTapeServos);
+				const double alpha = pTapeState->Command(TS::ALPHA, STS()->GetAOA() * DEG, fastPeriod);
+				const double mv = pTapeState->Command(TS::MVEL, velocityScale ? speed / 1000.0 : STS()->GetMachNumber(), fastPeriod);
+				const double eas = pTapeState->Command(TS::EAS, tapeGround ? length(vel) / 1.687809857 : sqrt(max(0.0, STS()->GetDynPressure() * PA2PSF)) * 17.18, 1.0 / 1.04);
+				pTapeState->Drive(TS::ALPHA, max(-18.0, min(60.0, alpha)), simdt, 0.10, true);
+				pTapeState->Drive(TS::MVEL, TS::MachOffset(max(0.0, min(27.0, mv))), simdt, 0.10, true);
+				pTapeState->Drive(TS::EAS, TS::EASOffset(max(0.0, min(500.0, eas))), simdt, 0.50, true);
 			}
+			const double accel = pTapeState->Command(TS::ACCEL, accelValid ? vehicleAcceleration : std::numeric_limits<double>::quiet_NaN(), fastPeriod);
 			if (accelValid)
-				pTapeState->Drive(TS::ACCEL, TS::AccelOffset(max(-50.0, min(100.0, vehicleAcceleration))), simdt, 0.25, useSampledTapeServos);
+				pTapeState->Drive(TS::ACCEL, TS::AccelOffset(max(-50.0, min(100.0, accel))), simdt, 0.25, true);
 			if (avviDynamic)
 			{
-				pTapeState->Drive(TS::ALT_RATE, TS::AltRateOffset(max(-2940.0, min(2940.0, tapeHdot))), simdt, 0.15, useSampledTapeServos);
+				const double hdot = pTapeState->Command(TS::ALT_RATE, vel.y, fastPeriod);
+				const double alt = pTapeState->Command(TS::ALT, entryTapes ? idp->GetAltitude() : STS()->GetAltitude() * MPS2FPS, fastPeriod);
 				const double maxAltitude = 165.0 * (1852.0 / 0.3048);
-				pTapeState->Drive(TS::ALT, TS::AltitudeOffset(max(-1100.0, min(maxAltitude, tapeAltitude))), simdt, 0.10, useSampledTapeServos);
+				pTapeState->Drive(TS::ALT_RATE, TS::AltRateOffset(max(-2940.0, min(2940.0, hdot))), simdt, 0.15, true);
+				pTapeState->Drive(TS::ALT, TS::AltitudeOffset(max(-1100.0, min(maxAltitude, alt))), simdt, 0.10, true);
 			}
 			if (entryTapes)
-				pTapeState->Drive(TS::ALT_ACCEL, TS::AltAccelPosition(max(-12.75, min(12.75, tapeAltAccel))), simdt, 0.15, useSampledTapeServos);
+			{
+				const double vacc = pTapeState->Command(TS::ALT_ACCEL, idp->GetVacc(), fastPeriod);
+				pTapeState->Drive(TS::ALT_ACCEL, TS::AltAccelPosition(max(-12.75, min(12.75, vacc))), simdt, 0.15, true);
+			}
 			if (radarActive)
-				pTapeState->Drive(TS::RDR_ALT, TS::RadarOffset(max(0.0, min(9000.0, radarAltitude))), simdt, 0.0, false);
+			{
+				// Radar FOH is not established; sample the existing proxy directly.
+				const double radar = pTapeState->Command(TS::RDR_ALT, radarAltitude, 0.080, false);
+				pTapeState->Drive(TS::RDR_ALT, TS::RadarOffset(max(0.0, min(9000.0, radar))), simdt, 0.0, false);
+			}
 
 			ApplyTapePositions();
 
