@@ -56,6 +56,8 @@ namespace vc
 
 		void SetMode(int mm, double simdt)
 		{
+			// Only the first valid simulation step may directly initialize live data.
+			initialStep = mm > 0 && lastMode <= 0 && !restoredPositions;
 			if (mm <= 0) return;
 			if (mm != lastMode)
 			{
@@ -69,9 +71,8 @@ namespace vc
 					return;
 				}
 				if (mm != 101 && mm != 301) return;
-				slewPreset = inSession && mm == 301;
+				slewPreset = inSession;
 				if (!slewPreset) DrivePreset(mm, simdt, false);
-				else for (int i = 0; i < COUNT; ++i) initialized[i] = true;
 			}
 			if (slewPreset) DrivePreset(mm, simdt, true);
 		}
@@ -118,7 +119,7 @@ namespace vc
 		{
 			// Invalid channels are not driven; keep their last displayed position.
 			if (!std::isfinite(target)) return;
-			if (!smooth || !initialized[channel]) position[channel] = target;
+			if (!smooth || initialStep) position[channel] = target;
 			else if (simdt > 0.0)
 			{
 				const double error = target - position[channel];
@@ -126,7 +127,6 @@ namespace vc
 				const double limit = MaxSlewRate(channel) * simdt;
 				position[channel] += std::copysign(std::fmin(std::fabs(step), limit), step);
 			}
-			initialized[channel] = true;
 		}
 
 		// Determine physical metres per unit V from the original mesh UV map.
@@ -186,7 +186,6 @@ namespace vc
 						for (int i = 0; i < COUNT; ++i)
 						{
 							position[i] = restored[i];
-							initialized[i] = true;
 						}
 					}
 					return true;
@@ -255,7 +254,7 @@ namespace vc
 		int lastMode = -1;
 		bool restoredPositions = false;
 		double position[COUNT] = {};
-		bool initialized[COUNT] = {};
+		bool initialStep = false;
 	};
 }
 
