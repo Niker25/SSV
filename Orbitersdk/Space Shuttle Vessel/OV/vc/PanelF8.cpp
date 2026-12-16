@@ -412,7 +412,7 @@ namespace vc {
 
 		//Alpha needle
 		static UINT needle_alpha[1] = { 85 };
-		mgr_needle_alpha = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_alpha, 1, _V(0, 0.096221, 0.025155));
+		mgr_needle_alpha = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_alpha, 1, _V(0, 0.096065816689, 0.025741284540));
 		anim_needle_alpha = STS()->CreateAnimation(0.0);
 		STS()->AddAnimationComponent(anim_needle_alpha, 0, 1, mgr_needle_alpha);
 
@@ -929,7 +929,7 @@ namespace vc {
 			if (!amiActive)
 			{
 				tapeServoInitialized[0] = tapeServoInitialized[1] = tapeServoInitialized[2] = false;
-				tapeServoInitialized[4] = tapeServoInitialized[12] = tapeServoInitialized[13] = false;
+				tapeServoInitialized[13] = false;
 			}
 			if (!accelValid) tapeServoInitialized[0] = false;
 			if (!avviActive) tapeServoInitialized[5] = tapeServoInitialized[6] = false;
@@ -946,14 +946,12 @@ namespace vc {
 			if (!amiActive && !avviActive && !hsiActive) return;
 
 			// Tapemeters
-			// Alpha
-			double alpha = tapeAlpha;
 
 			auto updateTape = [&](DWORD group, const std::vector<NTVERTEX>& originalVtx, const std::vector<float>& originalTV, std::vector<WORD>& idx, DWORD nVtx, float dy)
 			{
 				if (!STS()->Get_vis() || !hF8_dev || originalVtx.empty()) return;
-				// Radar altitude is continuously driven; its sampling rate is unverified.
-				if (group != 83)
+				// Radar altitude is continuously driven; ALPHA is already smoothed as a shared angle.
+				if (group != 83 && group != 80 && group != 88)
 				{
 					const double tau = group == 76 ? 0.25 : (group == 78 ? 0.50 : (group == 81 ? 0.15 : 0.10));
 					dy = static_cast<float>(servoPosition(group - 76, dy, tau));
@@ -968,18 +966,18 @@ namespace vc {
 				oapiEditMeshGroup(hF8_dev, group, &ges);
 			};
 
-			auto updateAlpha = [&](DWORD group, const std::vector<NTVERTEX>& originalVtx, const std::vector<float>& originalTV, std::vector<WORD>& idx, DWORD nVtx, double minAlpha, double maxAlpha, float range)
-				{
-					if (!hF8_dev || originalVtx.empty()) return;
-
-					double limitedAlpha = (alpha < minAlpha && alpha < maxAlpha) ? ((minAlpha < maxAlpha) ? minAlpha : maxAlpha) : ((alpha > minAlpha && alpha > maxAlpha) ? ((minAlpha > maxAlpha) ? minAlpha : maxAlpha) : alpha);
-					float dy = (range / 1719.0f) * static_cast<float>((limitedAlpha - minAlpha) / (maxAlpha - minAlpha));
-
-					updateTape(group, originalVtx, originalTV, idx, nVtx, dy);
-				};
-
-			if (amiActive) updateAlpha(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, 28.0, 60.0, 255.76f);
-			if (amiActive) updateAlpha(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, -4.0, -25.0, -168.2);
+			// SCOM ALPHA: pointer travels from -4 to +28; outside that range move the corresponding end scale.
+			// Smooth one indicated angle so pointer and tape remain synchronized at the handover.
+			if (amiActive)
+			{
+				const double indicatedAlpha = servoPosition(13, tapeAlpha, 0.10);
+				const double pointerAlpha = max(-4.0, min(28.0, indicatedAlpha));
+				const float scaleOffset = static_cast<float>((indicatedAlpha - pointerAlpha) * 8.0 / 1719.0);
+				// Group 79 is the fixed central scale; only the lower or upper end tape moves.
+				updateTape(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, min(0.0f, scaleOffset));
+				updateTape(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, max(0.0f, scaleOffset));
+				STS()->SetAnimation(anim_needle_alpha, (pointerAlpha + 4.0) / 32.0);
+			}
 
 			// ACCEL tape: SCOM -50 to +100, with a 2:1 graduation spacing change at zero.
 			// Revised AMI_MCD zero is row 850, aligned to the actual lubber line by mesh UVs.
@@ -1070,9 +1068,6 @@ namespace vc {
 					static_cast<float>(offset / 2048.0));
 			}
 
-			//Alpha needle
-			double limitedAlpha = (alpha < -4.0) ? -4.0 : ((alpha > 28.0) ? 28.0 : alpha);
-			if (amiActive) STS()->SetAnimation(anim_needle_alpha, servoPosition(13, (limitedAlpha + 4.0) / 32.0, 0.10));
 
 			//Alt needle
 			if (entryTapes)
