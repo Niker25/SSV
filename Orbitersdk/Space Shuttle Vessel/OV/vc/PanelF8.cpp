@@ -801,10 +801,9 @@ namespace vc {
 			// SSV has no separate area-nav CDI validity bit; use supported mode
 			// and finite deviation input, not the bearing or glide-slope flags.
 			const bool cdiValid = hsiActive && std::isfinite(deviation);
-			// JSC-23266 (Basic), 2.11.2: the GS pointer is stowed in
-			// ENTRY and drops into view at TAEM interface. In approach
-			// the invalid pointer remains visible and returns to zero.
-			const bool gsStowed = MM == 304 || MM == 602;
+			// Stow the GS pointer outside valid TAEM/A-L guidance, including
+			// approach below 1500 ft (SCOM 2.7).
+			const bool gsStowed = !gsValid;
 			if (STS()->Get_vis() && hF8_dev)
 			{
 				GROUPEDITSPEC edit = {};
