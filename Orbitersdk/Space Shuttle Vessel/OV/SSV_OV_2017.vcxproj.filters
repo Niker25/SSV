@@ -253,6 +253,12 @@
     <ClCompile Include="vc\PanelF4.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="vc\MCDSHSIState.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="vc\MCDSTapeState.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="vc\PanelF6.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1054,6 +1060,12 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="vc\PanelF4.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="vc\MCDSHSIState.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="vc\MCDSTapeState.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="vc\PanelF6.h">
