@@ -71,18 +71,89 @@ namespace vc
 				if (mm != 101 && mm != 301) return;
 				slewPreset = inSession && mm == 301;
 				if (!slewPreset) DrivePreset(mm, simdt, false);
+				else for (int i = 0; i < COUNT; ++i) initialized[i] = true;
 			}
 			if (slewPreset) DrivePreset(mm, simdt, true);
+		}
+
+		// FSSR 3.15: common 80 ms indicator command cycle. Source samples
+		// retain their own cadence; extrapolate in engineering units.
+		void BeginCommands(double simt, int mm, bool ground, bool wow, bool velocityScale)
+		{
+			const bool reset = mm != commandMode || ground != commandGround || wow != commandWOW || simt < commandTime;
+			if (reset)
+			{
+				for (auto& sample : samples) sample = Sample{};
+				nextCommand = simt;
+			}
+			if (velocityScale != commandVelocityScale) samples[MVEL] = Sample{};
+			commandMode = mm;
+			commandGround = ground;
+			commandWOW = wow;
+			commandVelocityScale = velocityScale;
+			commandTime = simt;
+			commandDue = simt >= nextCommand;
+			if (commandDue) nextCommand += (std::floor((simt - nextCommand) / 0.080) + 1.0) * 0.080;
+		}
+
+		double Command(Channel channel, double value, double period, bool extrapolate = true)
+		{
+			Sample& s = samples[channel];
+			if (!std::isfinite(value)) { s = Sample{}; return value; }
+			if (!s.valid || commandTime >= s.next)
+			{
+				const double dt = commandTime - s.time;
+				s.slope = s.valid && dt > 0.0 && extrapolate ? (value - s.value) / dt : 0.0;
+				s.next = s.valid ? s.next + (std::floor((commandTime - s.next) / period) + 1.0) * period : commandTime + period;
+				s.value = value;
+				s.time = commandTime;
+				if (!s.valid) s.command = value;
+				s.valid = true;
+			}
+			if (commandDue) s.command = s.value + s.slope * (commandTime - s.time);
+			return s.command;
 		}
 
 		void Drive(Channel channel, double target, double simdt, double tau, bool smooth)
 		{
 			// Invalid channels are not driven; keep their last displayed position.
 			if (!std::isfinite(target)) return;
-			if (!smooth || !initialized[channel] || tau <= 0.0) position[channel] = target;
+			if (!smooth || !initialized[channel]) position[channel] = target;
 			else if (simdt > 0.0)
-				position[channel] += (target - position[channel]) * (1.0 - std::exp(-simdt / tau));
+			{
+				const double error = target - position[channel];
+				const double step = tau > 0.0 ? error * (1.0 - std::exp(-simdt / tau)) : error;
+				const double limit = MaxSlewRate(channel) * simdt;
+				position[channel] += std::copysign(std::fmin(std::fabs(step), limit), step);
+			}
 			initialized[channel] = true;
+		}
+
+		// Determine physical metres per unit V from the original mesh UV map.
+		// The derivative is taken at constant U, independent of panel tilt.
+		void CalibrateTape(Channel channel, const MESHGROUP* g)
+		{
+			if (!g || !g->Vtx || !g->Idx) return;
+			double best = 0.0;
+			for (DWORD i = 0; i + 2 < g->nIdx; i += 3)
+			{
+				const auto& a = g->Vtx[g->Idx[i]];
+				const auto& b = g->Vtx[g->Idx[i + 1]];
+				const auto& c = g->Vtx[g->Idx[i + 2]];
+				const double u1 = b.tu - a.tu, u2 = c.tu - a.tu;
+				const double v1 = b.tv - a.tv, v2 = c.tv - a.tv;
+				const double det = u1 * v2 - u2 * v1;
+				if (std::fabs(det) <= best || std::fabs(det) < 1e-12) continue;
+				const double x = (u1 * (c.x - a.x) - u2 * (b.x - a.x)) / det;
+				const double y = (u1 * (c.y - a.y) - u2 * (b.y - a.y)) / det;
+				const double z = (u1 * (c.z - a.z) - u2 * (b.z - a.z)) / det;
+				const double length = std::sqrt(x*x + y*y + z*z);
+				if (std::isfinite(length) && length > 1e-9)
+				{
+					uvPerMetre[channel] = 1.0 / length;
+					best = std::fabs(det);
+				}
+			}
 		}
 
 		double Get(Channel channel) const { return position[channel]; }
@@ -132,6 +203,20 @@ namespace vc
 		}
 
 	private:
+		// Provisional common linear tape speed: metres per simulation second.
+		static constexpr double TapeSpeed = 0.15;
+		double uvPerMetre[COUNT] = {};
+		double MaxSlewRate(Channel channel) const
+		{
+			if (channel == ALPHA) return 78.0;
+			if (channel == ALT_ACCEL) return 1.0;
+			if (uvPerMetre[channel] > 0.0) return TapeSpeed * uvPerMetre[channel];
+			// Fallback before a visual is available: common texture pixel speed,
+			// assuming equal physical pixel pitch. Replaced by mesh calibration.
+			const double height[COUNT] = { 1.0, 1719.0, 9845.0, 4069.0, 1.0, 5120.0, 9295.0, 2048.0 };
+			return 1600.0 / height[channel];
+		}
+
 		// STS 83-0020V1-34, sections 3.12.3 and 3.12.4.
 		// Use the existing live-data servo constants for initialization.
 		void DrivePreset(int mm, double simdt, bool smooth)
@@ -157,6 +242,15 @@ namespace vc
 			if (settled) slewPreset = false;
 		}
 
+		struct Sample
+		{
+			double value = 0.0, time = 0.0, next = 0.0, slope = 0.0, command = 0.0;
+			bool valid = false;
+		};
+		Sample samples[COUNT] = {};
+		int commandMode = -1;
+		bool commandGround = false, commandWOW = false, commandVelocityScale = false, commandDue = false;
+		double commandTime = 0.0, nextCommand = 0.0;
 		bool slewPreset = false;
 		int lastMode = -1;
 		bool restoredPositions = false;
