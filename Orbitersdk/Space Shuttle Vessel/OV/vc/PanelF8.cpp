@@ -16,6 +16,7 @@ Date         Developer
 2024/12/30   GLS
 ********************************************/
 #include "PanelF8.h"
+#include "MCDSTapeState.h"
 #include <cmath>
 #include "MDU.h"
 #include "StandardSwitch.h"
@@ -37,6 +38,7 @@ namespace vc {
 		: AtlantisPanel(_sts, "F8")
 	{
 		bHasMEDS = hasMEDS;
+		if (!bHasMEDS) Add(pTapeState = new MCDSTapeState(_sts));
 
 		if (bHasMEDS) DefineMesh( MESHNAME_PANELF8 );
 		else DefineMesh(MESHNAME_PANELF8_MCD);
@@ -521,6 +523,7 @@ namespace vc {
 		if (!bHasMEDS)
 		{
 			int MM = STS()->GetGPCMajorMode();
+			pTapeState->SetMode(MM, simdt);
 			VECTOR3 atterr = _V(0, 0, 0);
 			//ADI
 			VECTOR3 av;// x = pitch, y = yaw, z = roll
@@ -537,6 +540,7 @@ namespace vc {
 			const bool entryTapes = MM == 304 || MM == 305 || MM == 602 || MM == 603;
 			const bool amiActive = ascentTapes || entryTapes;
 			const bool avviActive = MM == 101 || ascentTapes || entryTapes;
+			const bool avviDynamic = ascentTapes || entryTapes;
 			const bool hsiActive = MM == 101 || ascentTapes || entryTapes;
 			bool brgValid = false;
 			bool inertialBearingValid = false;
@@ -895,7 +899,7 @@ namespace vc {
 			// PASS: AMI/AVVI fast data 6.25 Hz; EAS 1.04 Hz.
 			// Refresh on mode changes, touchdown and simulation time reversal.
 			const bool tapeGround = (MM == 305 || MM == 603) && STS()->GroundContact();
-			if (!amiActive && !avviActive) tapeSampleMode = -1;
+			if (!amiActive && !avviDynamic) tapeSampleMode = -1;
 			else
 			{
 				const bool reset = tapeSampleMode != MM || tapeSampleGround != tapeGround || simt < tapeLastTime;
@@ -907,7 +911,7 @@ namespace vc {
 						tapeMach = STS()->GetMachNumber();
 						tapeSpeed = STS()->GetAirspeed() * MPS2FPS;
 					}
-					if (avviActive)
+					if (avviDynamic)
 					{
 						tapeHdot = vel.y;
 						tapeAltitude = entryTapes ? idp->GetAltitude() : STS()->GetAltitude() * MPS2FPS;
@@ -925,158 +929,30 @@ namespace vc {
 				tapeSampleGround = tapeGround;
 				tapeLastTime = simt;
 			}
-			// Reset only unavailable channels; retain physical position across active modes.
-			if (!amiActive)
-			{
-				tapeServoInitialized[0] = tapeServoInitialized[1] = tapeServoInitialized[2] = false;
-				tapeServoInitialized[13] = false;
-			}
-			if (!accelValid) tapeServoInitialized[0] = false;
-			if (!avviActive) tapeServoInitialized[5] = tapeServoInitialized[6] = false;
-			if (!entryTapes) tapeServoInitialized[14] = false;
-			auto servoPosition = [&](int channel, double target, double tau) -> double
-			{
-				if (!useSampledTapeServos || !tapeServoInitialized[channel])
-					tapeServoPosition[channel] = target;
-				else if (simdt > 0.0)
-					tapeServoPosition[channel] += (target - tapeServoPosition[channel]) * (1.0 - exp(-simdt / tau));
-				tapeServoInitialized[channel] = true;
-				return tapeServoPosition[channel];
-			};
-			if (!amiActive && !avviActive && !hsiActive) return;
-
-			// Tapemeters
-
-			auto updateTape = [&](DWORD group, const std::vector<NTVERTEX>& originalVtx, const std::vector<float>& originalTV, std::vector<WORD>& idx, DWORD nVtx, float dy)
-			{
-				if (!STS()->Get_vis() || !hF8_dev || originalVtx.empty()) return;
-				// Radar altitude is continuously driven; ALPHA is already smoothed as a shared angle.
-				if (group != 83 && group != 80 && group != 88)
-				{
-					const double tau = group == 76 ? 0.25 : (group == 78 ? 0.50 : (group == 81 ? 0.15 : 0.10));
-					dy = static_cast<float>(servoPosition(group - 76, dy, tau));
-				}
-				std::vector<NTVERTEX> vtx = originalVtx;
-				for (DWORD i = 0; i < nVtx; ++i) vtx[i].tv = originalTV[i] - dy;
-				GROUPEDITSPEC ges = {};
-				ges.flags = GRPEDIT_VTXTEX;
-				ges.nVtx = nVtx;
-				ges.Vtx = vtx.data();
-				ges.vIdx = idx.data();
-				oapiEditMeshGroup(hF8_dev, group, &ges);
-			};
-
-			// SCOM ALPHA: pointer travels from -4 to +28; outside that range move the corresponding end scale.
-			// Smooth one indicated angle so pointer and tape remain synchronized at the handover.
+			// Advance only valid display channels. Retain the actual displayed
+			// positions across invalid modes, including visual recreation and saves.
+			using TS = MCDSTapeState;
 			if (amiActive)
 			{
-				const double indicatedAlpha = servoPosition(13, tapeAlpha, 0.10);
-				const double pointerAlpha = max(-4.0, min(28.0, indicatedAlpha));
-				const float scaleOffset = static_cast<float>((indicatedAlpha - pointerAlpha) * 8.0 / 1719.0);
-				// Group 79 is the fixed central scale; only the lower or upper end tape moves.
-				updateTape(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, min(0.0f, scaleOffset));
-				updateTape(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, max(0.0f, scaleOffset));
-				STS()->SetAnimation(anim_needle_alpha, (pointerAlpha + 4.0) / 32.0);
-			}
-
-			// ACCEL tape: SCOM -50 to +100, with a 2:1 graduation spacing change at zero.
-			// Revised AMI_MCD zero is row 850, aligned to the actual lubber line by mesh UVs.
-			if (accelValid && !accelVtx.empty())
-			{
-				const double limitedAccel = max(-50.0, min(100.0, vehicleAcceleration));
-				const double pitch = limitedAccel >= 0.0 ? 6.148162497 : 12.296324994;
-				updateTape(76, accelVtx, accelTV, accelIdx, accelEdit.nVtx,
-					static_cast<float>(limitedAccel * pitch / 1719.0));
-			}
-
-			// Mach tapemeter
-			if (amiActive && hF8_dev && !mVtx.empty())
-			{
-
-				// SCOM 2.7-14: above 2500 ft/s the displayed Mach channel is VREL/1000.
-				// The single continuous scale changes units at 4K; full range is 0 to 27.
+				pTapeState->Drive(TS::ALPHA, tapeAlpha, simdt, 0.10, useSampledTapeServos);
 				const double displayValue = tapeSpeed > 2500.0 ? tapeSpeed / 1000.0 : tapeMach;
-				const double limitedValue = max(0.0, min(27.0, displayValue));
-				const float uvOffset = static_cast<float>(-limitedValue * 315.957614614 / 9845.0);
-				updateTape(77, mVtx, mTV, mIdx, mEdit.nVtx, uvOffset);
+				pTapeState->Drive(TS::MVEL, TS::MachOffset(max(0.0, min(27.0, displayValue))), simdt, 0.10, useSampledTapeServos);
+				pTapeState->Drive(TS::EAS, TS::EASOffset(max(0.0, min(500.0, tapeEAS))), simdt, 0.50, useSampledTapeServos);
 			}
-
-			//KT tapemeter
-			if (amiActive && hF8_dev && !ktVtx.empty())
+			if (accelValid)
+				pTapeState->Drive(TS::ACCEL, TS::AccelOffset(max(-50.0, min(100.0, vehicleAcceleration))), simdt, 0.25, useSampledTapeServos);
+			if (avviDynamic)
 			{
-				double airspeed = tapeEAS; // knots (kt)
-
-				double limitedkt = (airspeed < 0.0) ? 0.0 : ((airspeed > 500) ? 500 : airspeed);
-				// SCOM EAS: 1 inch per 10 knots. Revised KT_MCD texture has 6.714094 pixels/kt.
-				// Higher readings are below zero on the artwork; move the UV window down.
-				const float dy = static_cast<float>(-limitedkt * 6.714094 / 4069.0);
-
-				updateTape(78, ktVtx, ktTV, ktIdx, ktEdit.nVtx, dy);
-			}
-
-			// ALT RATE tape: revised AltRate_MCD.dds (60 x 5120).
-			// Zero (row 2560) is aligned with the fixed lubber line in the mesh.
-			if (avviActive && hF8_dev && !hdotVtx.empty())
-			{
-				const double rate = max(-2940.0, min(2940.0, tapeHdot));
-				const double magnitude = fabs(rate);
-
-				// Fine scale through +/-740 ft/s, coarse scale beyond it.
-				const double offset = (magnitude <= 740.0)
-					? magnitude * 1.85
-					: 1369.0 + (magnitude - 740.0) * 0.296;
-
-				// Increasing UV is the white climb region; decreasing UV is black descent.
-				// updateTape subtracts dy from the original texture coordinate.
-				const float dy = static_cast<float>((rate >= 0.0 ? -offset : offset) / 5120.0);
-				updateTape(81, hdotVtx, hdotTV, hdotIdx, hdotEdit.nVtx, dy);
-			}
-
-			// ALT tape: revised Alt_MCD.dds (60 x 9295), increasing altitude upwards.
-			// Zero (row 8557) is aligned with the fixed lubber line in the mesh.
-			if (avviActive && hF8_dev && !altVtx.empty())
-			{
+				pTapeState->Drive(TS::ALT_RATE, TS::AltRateOffset(max(-2940.0, min(2940.0, tapeHdot))), simdt, 0.15, useSampledTapeServos);
 				const double maxAltitude = 165.0 * (1852.0 / 0.3048);
-				const double altitude = max(-1100.0, min(maxAltitude, tapeAltitude));
-
-				// Piecewise-linear pixel offset matching the revised artwork.
-				// Positive offsets move the UV window toward the higher-altitude markings.
-				double offset;
-				if (altitude < -100.0) offset = -74.0 + (altitude + 100.0) * 0.37;
-				else if (altitude < 0.0) offset = altitude * 0.74;
-				else if (altitude <= 500.0) offset = altitude * 0.555;
-				else if (altitude <= 1500.0) offset = 277.5 + (altitude - 500.0) * 0.37;
-				else if (altitude <= 100000.0) offset = 647.5 + (altitude - 1500.0) * 0.037;
-				else offset = 4292.0 + (altitude - 100000.0) * 0.0044;
-
-				updateTape(82, altVtx, altTV, altIdx, altEdit.nVtx,
-					static_cast<float>(offset / 9295.0));
+				pTapeState->Drive(TS::ALT, TS::AltitudeOffset(max(-1100.0, min(maxAltitude, tapeAltitude))), simdt, 0.10, useSampledTapeServos);
 			}
-
-			// Radar altitude tape: dedicated AltRdr_MCD.dds (60 x 2048).
-			// The mesh places the zero marking (row 1625) on the fixed lubber line.
-			if (radarActive && !rdrVtx.empty())
-			{
-				const double altitude = max(0.0, min(9000.0, radarAltitude));
-				// Match the artwork's three piecewise-linear scale segments.
-				double offset;
-				if (altitude <= 500.0) offset = altitude * 1.11;
-				else if (altitude <= 1500.0) offset = 555.0 + (altitude - 500.0) * 0.37;
-				else offset = 925.0 + (altitude - 1500.0) * 0.037;
-
-				updateTape(83, rdrVtx, rdrTV, rdrIdx, rdrEdit.nVtx,
-					static_cast<float>(offset / 2048.0));
-			}
-
-
-			//Alt needle
 			if (entryTapes)
-			{
-				double altAcc = tapeAltAccel;
-				// PASS command limit is +/-12.75 ft/s^2; mechanical scale is +/-13.3.
-				const double limitedAlt = max(-12.75, min(12.75, altAcc));
-				STS()->SetAnimation(anim_needle_alt, servoPosition(14, (limitedAlt + 13.3) / 26.6, 0.15));
-			}
+				pTapeState->Drive(TS::ALT_ACCEL, TS::AltAccelPosition(max(-12.75, min(12.75, tapeAltAccel))), simdt, 0.15, useSampledTapeServos);
+			if (radarActive)
+				pTapeState->Drive(TS::RDR_ALT, TS::RadarOffset(max(0.0, min(9000.0, radarAltitude))), simdt, 0.0, false);
+
+			ApplyTapePositions();
 
 			//HSI
 			if (!hsiActive) return;
@@ -1100,6 +976,40 @@ namespace vc {
 			if (brgValid || inertialBearingValid) STS()->SetAnimation(anim_secondary_bearing, secondaryBearing / PI2);
 			if (gsValid) STS()->SetAnimation(anim_needle_gs, max(0.0, min(1.0, (gs_scale - gsiDeviation) / (gs_scale * 2))));
 		}
+	}
+
+	void PanelF8::ApplyTapePositions()
+	{
+		using TS = MCDSTapeState;
+		const double alpha = pTapeState->Get(TS::ALPHA);
+		const double pointerAlpha = max(-4.0, min(28.0, alpha));
+		const float scaleOffset = static_cast<float>((alpha - pointerAlpha) * 8.0 / 1719.0);
+		if (anim_needle_alpha != (UINT)-1) STS()->SetAnimation(anim_needle_alpha, (pointerAlpha + 4.0) / 32.0);
+		if (anim_needle_alt != (UINT)-1) STS()->SetAnimation(anim_needle_alt, pTapeState->Get(TS::ALT_ACCEL));
+
+		if (!STS()->Get_vis() || !hF8_dev) return;
+		auto updateTape = [&](DWORD group, const std::vector<NTVERTEX>& originalVtx, const std::vector<float>& originalTV, std::vector<WORD>& idx, DWORD nVtx, float dy)
+		{
+			if (originalVtx.empty()) return;
+			std::vector<NTVERTEX> vtx = originalVtx;
+			for (DWORD i = 0; i < nVtx; ++i) vtx[i].tv = originalTV[i] - dy;
+			GROUPEDITSPEC ges = {};
+			ges.flags = GRPEDIT_VTXTEX;
+			ges.nVtx = nVtx;
+			ges.Vtx = vtx.data();
+			ges.vIdx = idx.data();
+			oapiEditMeshGroup(hF8_dev, group, &ges);
+		};
+
+		// Group 79 stays fixed; only the lower or upper ALPHA tape moves.
+		updateTape(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, min(0.0f, scaleOffset));
+		updateTape(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, max(0.0f, scaleOffset));
+		updateTape(76, accelVtx, accelTV, accelIdx, accelEdit.nVtx, static_cast<float>(pTapeState->Get(TS::ACCEL)));
+		updateTape(77, mVtx, mTV, mIdx, mEdit.nVtx, static_cast<float>(pTapeState->Get(TS::MVEL)));
+		updateTape(78, ktVtx, ktTV, ktIdx, ktEdit.nVtx, static_cast<float>(pTapeState->Get(TS::EAS)));
+		updateTape(81, hdotVtx, hdotTV, hdotIdx, hdotEdit.nVtx, static_cast<float>(pTapeState->Get(TS::ALT_RATE)));
+		updateTape(82, altVtx, altTV, altIdx, altEdit.nVtx, static_cast<float>(pTapeState->Get(TS::ALT)));
+		updateTape(83, rdrVtx, rdrTV, rdrIdx, rdrEdit.nVtx, static_cast<float>(pTapeState->Get(TS::RDR_ALT)));
 	}
 
 	void PanelF8::VisualCreated()
@@ -1145,6 +1055,7 @@ namespace vc {
 			initVTX(gHdot, hdotVtx, hdotTV, hdotIdx, hdotEdit);
 			initVTX(gAlt, altVtx, altTV, altIdx, altEdit);
 			if (gRdr) initVTX(gRdr, rdrVtx, rdrTV, rdrIdx, rdrEdit);
+			ApplyTapePositions();
 		}
 	}
 

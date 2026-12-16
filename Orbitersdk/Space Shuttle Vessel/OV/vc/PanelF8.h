@@ -70,6 +70,7 @@ Date         Developer
 namespace vc
 {
 	class MDU;
+	class MCDSTapeState;
 	class StdSwitch2;
 	class StdSwitch3;
 	class LockableLever2;
@@ -127,8 +128,8 @@ namespace vc
 
 		//AMI
 		DEVMESHHANDLE hF8_dev = nullptr;
-		double tapeServoPosition[15] = {};
-		bool tapeServoInitialized[15] = {};
+		MCDSTapeState* pTapeState = nullptr;
+		void ApplyTapePositions();
 		// PASS AMI/AVVI sample-and-hold state (simulation seconds).
 		int tapeSampleMode = -1;
 		double tapeLastTime = 0.0, tapeNextFast = 0.0, tapeNextEAS = 0.0;
