@@ -390,6 +390,8 @@
     <ClCompile Include="vc\PanelF2.cpp" />
     <ClCompile Include="vc\PanelF3.cpp" />
     <ClCompile Include="vc\PanelF4.cpp" />
+    <ClCompile Include="vc\MCDSHSIState.cpp" />
+    <ClCompile Include="vc\MCDSTapeState.cpp" />
     <ClCompile Include="vc\PanelF6.cpp" />
     <ClCompile Include="vc\PanelF7.cpp" />
     <ClCompile Include="vc\PanelF8.cpp" />
@@ -741,6 +743,8 @@
     <ClInclude Include="vc\PanelF2.h" />
     <ClInclude Include="vc\PanelF3.h" />
     <ClInclude Include="vc\PanelF4.h" />
+    <ClInclude Include="vc\MCDSHSIState.h" />
+    <ClInclude Include="vc\MCDSTapeState.h" />
     <ClInclude Include="vc\PanelF6.h" />
     <ClInclude Include="vc\PanelF7.h" />
     <ClInclude Include="vc\PanelF8.h" />

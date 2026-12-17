@@ -1854,6 +1854,24 @@ double AscentDAP::GetTargetHeading( void ) const
 	return radTargetHeading;
 }
 
+double AscentDAP::GetTargetPlaneHeading( void )
+{
+	// The guidance IY vector is opposite the orbital angular momentum.
+	VECTOR3 r, v;
+	pStateVectorSoftware->GetCurrentStateVectorsM50(r, v);
+	const VECTOR3 iy = guid.GetIYVector();
+	if (length(r) == 0.0 || length(iy) == 0.0) return radTargetHeading;
+
+	const MATRIX3 efToM50 = pGNCUtilities->EARTH_FIXED_TO_M50_COORD(ReadClock());
+	const VECTOR3 radial = unit(tmul(efToM50, r));
+	const VECTOR3 tangent = crossp(radial, tmul(efToM50, iy));
+	// Resolve the forward plane tangent into local east and north.
+	const double east = radial.x * tangent.y - radial.y * tangent.x;
+	const double north = tangent.z - radial.z * dotp(radial, tangent);
+	if (east * east + north * north < 1.0e-16) return radTargetHeading;
+	return atan2(east, north);
+}
+
 bool AscentDAP::GetFCSmode( void ) const
 {
 	return AutoFCS;

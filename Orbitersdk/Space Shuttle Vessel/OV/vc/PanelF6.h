@@ -70,6 +70,8 @@ Date         Developer
 namespace vc
 {
 	class MDU;
+	class MCDSTapeState;
+	class MCDSHSIState;
 	class StdSwitch2;
 	class StdSwitch3;
 	class LockableLever2;
@@ -135,15 +137,20 @@ namespace vc
 
 		//AMI
 		DEVMESHHANDLE hF6_dev = nullptr;
-		std::vector<NTVERTEX> alpha1Vtx, alpha2Vtx, accelVtx, mVtx, ktVtx, hdotVtx, altVtx;
-		std::vector<WORD> alpha1Idx, alpha2Idx, accelIdx, mIdx, ktIdx, hdotIdx, altIdx;
-		std::vector<float> alpha1TV, alpha2TV, accelTV, mTV, ktTV, hdotTV, altTV;
-		GROUPEDITSPEC alpha1Edit = {}, alpha2Edit = {}, accelEdit = {}, mEdit = {}, ktEdit = {}, hdotEdit = {}, altEdit = {};
+		MCDSTapeState* pTapeState = nullptr;
+		void ApplyTapePositions();
+		// PASS AMI/AVVI sample-and-hold state (simulation seconds).
+		std::vector<NTVERTEX> alpha1Vtx, alpha2Vtx, accelVtx, mVtx, ktVtx, hdotVtx, altVtx, rdrVtx;
+		std::vector<WORD> alpha1Idx, alpha2Idx, accelIdx, mIdx, ktIdx, hdotIdx, altIdx, rdrIdx;
+		std::vector<float> alpha1TV, alpha2TV, accelTV, mTV, ktTV, hdotTV, altTV, rdrTV;
+		GROUPEDITSPEC alpha1Edit = {}, alpha2Edit = {}, accelEdit = {}, mEdit = {}, ktEdit = {}, hdotEdit = {}, altEdit = {}, rdrEdit = {};
 
 		UINT anim_needle_alpha = -1, anim_needle_alt = -1;
 		MGROUP_TRANSFORM* mgr_needle_alpha = nullptr, *mgr_needle_alt = nullptr;
 
 		//HSI
+		MCDSHSIState* pHSIState = nullptr;
+		void ApplyHSIPositions();
 		UINT anim_compass_card = -1, anim_course_pointer = -1, anim_hsi_cdi = -1, anim_primary_bearing = -1, anim_secondary_bearing = -1, anim_needle_gs = -1;
 		MGROUP_TRANSFORM* mgr_compass_card = nullptr, *mgr_hsi_cdi = nullptr, *mgr_course_pointer = nullptr, *mgr_primary_bearing = nullptr, *mgr_secondary_bearing = nullptr, *mgr_needle_gs = nullptr;
 		ANIMATIONCOMPONENT_HANDLE ach_compass_card = nullptr, ach_hsi_cdi = nullptr, ach_course_pointer = nullptr;
