@@ -1171,9 +1171,22 @@ namespace dps {
 		return pAscentDAP->GetTargetHeading();
 	}
 
+	double IDP::GetTargetPlaneHeading( void ) const
+	{
+		return pAscentDAP->GetTargetPlaneHeading();
+	}
+
 	bool IDP::GetFCSmode( void ) const
 	{
 		return pAscentDAP->GetFCSmode();
+	}
+
+	bool IDP::GetRadarAltitude( bool commander, double& altitude ) const
+	{
+		const auto data = pGPC1->ReadCOMPOOL_IS( commander ? SCP_RA_DATA_CDR_SEL : SCP_RA_DATA_PLT_SEL );
+		const auto validity = pGPC1->ReadCOMPOOL_IS( commander ? SCP_RA_VALIDITY_CDR_SEL : SCP_RA_VALIDITY_PLT_SEL );
+		altitude = data;
+		return validity == 1 && data < 5000;
 	}
 
 	double IDP::GetAltitude( void ) const

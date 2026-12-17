@@ -16,6 +16,10 @@ Date         Developer
 2026/12/01   GLS
 ********************************************/
 #include "PanelF6.h"
+#include "MCDSTapeState.h"
+#include "MCDSHSIState.h"
+#include <limits>
+#include <cmath>
 #include "MDU.h"
 #include "StandardSwitch.h"
 #include "Talkback.h"
@@ -35,13 +39,20 @@ namespace vc {
 	PanelF6::PanelF6(Atlantis* _sts, bool hasMEDS)
 		: AtlantisPanel(_sts, "F6")
 	{
+		// Retained instrument state is registered only for the MCDS configuration.
 		bHasMEDS = hasMEDS;
+		if (!bHasMEDS)
+		{
+			Add(pTapeState = new MCDSTapeState(_sts));
+			Add(pHSIState = new MCDSHSIState(_sts));
+		}
 
 		if (bHasMEDS) DefineMesh(MESHNAME_PANELF6);
 		else DefineMesh( MESHNAME_PANELF6_MCD );
 
 		Add(pCDR1 = new MDU(_sts, "CDR1", MDUID_CDR1));
 		Add(pCDR2 = new MDU(_sts, "CDR2", MDUID_CDR2));
+		// The MCDS F6 mesh does not contain the MEDS flight controller power switch.
 		if (bHasMEDS) Add(pFltCntlrPower = new LockableLever2(_sts, "FLT CNTLR POWER"));
 		Add( pADIAttitude = new StdSwitch3( _sts, "ADI ATTITUDE" ) );
 		Add( pADIError = new StdSwitch3( _sts, "ADI ERROR" ) );
@@ -95,6 +106,7 @@ namespace vc {
 
 		if (bHasMEDS)
 		{
+			// The commander radar altimeter switch is not on MCDS F6.
 			Add( pRDRALTM = new StdSwitch2( _sts, "RDR ALTM" ) );
 			pRDRALTM->SetLabel( 0, "2" );
 			pRDRALTM->SetLabel( 1, "1" );
@@ -127,6 +139,7 @@ namespace vc {
 		AddAIDToMouseEventList( AID_F6_MDU );
 		AddAIDToMouseEventList( AID_F6_HUD );
 
+		// MDU material indices differ between the MEDS and MCDS meshes.
 		pCDR1->DefineVCGroup( GRP_CDR1_F6_VC );
 		if (bHasMEDS) pCDR1->DefineMaterial( MAT_MDU_CDR1_F6_VC );
 		else pCDR1->DefineMaterial(15);
@@ -146,6 +159,7 @@ namespace vc {
 			pFltCntlrPower->SetPullDirection(pull_dir);
 		}
 
+		// ADI switch references and mouse regions depend on the cockpit layout.
 		pADIAttitude->DefineGroup( GRP_SWITCH_6_F6_VC );
 		pADIAttitude->SetInitialAnimState( 0.5 );
 
@@ -188,6 +202,7 @@ namespace vc {
 			pADIRate->SetMouseRegion(AID_F6, 0.155135f, 0.325578f, 0.198606f, 0.390902f);
 		}
 
+		// Landing gear controls use the corresponding panel geometry.
 		pLandingGearTB[0]->DefineMeshGroup( GetVCMeshIndex(), GRP_DS1_F6_VC );
 
 		pLandingGearTB[1]->DefineMeshGroup( GetVCMeshIndex(), GRP_DS2_F6_VC );
@@ -291,6 +306,7 @@ namespace vc {
 		return;
 	}
 
+	// Register the mouse areas for the selected cockpit mesh.
 	void PanelF6::RegisterVC()
 	{
 		AtlantisPanel::RegisterVC();
@@ -416,10 +432,9 @@ namespace vc {
 
 	void PanelF6::DefineVCAnimations()
 	{
-		//CDR ADI Animation defs
-		// Panel tilt
+		// MCDS ADI animation axes and panel tilt.
 		const double P1_3_TILT = 15.52 * RAD;
-		// Constants
+		// Gimbal axes and needle travel vectors in panel coordinates.
 		const VECTOR3 fdairollaxis = { -0.00, sin(P1_3_TILT), -cos(P1_3_TILT) };
 		const VECTOR3 fdaiyawvaxis = { -0.00, sin(P1_3_TILT + (90.0 * RAD)), -cos(P1_3_TILT + (90.0 * RAD)) };
 		const VECTOR3 needlexvector = { 0.00, 0.05 * cos(P1_3_TILT), 0.05 * sin(P1_3_TILT) };
@@ -428,7 +443,7 @@ namespace vc {
 		const VECTOR3 rateyvector = { 0.064, 0, 0 };
 		const VECTOR3 FDAI_PIVOT_L = { -0.617523, 2.212802, 14.805983 }; // L FDAI Pivot Point
 
-		//CDR ADI Ball
+		// ADI ball: nested roll, yaw and pitch gimbals.
 		static UINT meshgroup_Fdai1_L = { 44 }; // Roll gimbal meshgroup (includes roll indicator)
 		static UINT meshgroup_Fdai2_L = { 45 };  // Pitch gimbal meshgroup (visible ball)
 		static UINT meshgroup_Fdai3_L = { 46 }; // Yaw gimbal meshgroup
@@ -442,7 +457,7 @@ namespace vc {
 		ach_ADIyaw = STS()->AddAnimationComponent(anim_adiY, 0.0f, 1.0f, &mgt_FDAIYaw_L, ach_ADIroll);
 		ach_ADIpitch = STS()->AddAnimationComponent(anim_adiP, 0.0f, 1.0f, &mgt_FDAIPitch_L, ach_ADIyaw);
 
-		//CDR ADI Rate needles
+		// ADI rate needle animations (midpoint is zero).
 		static UINT needle_RollRateCDR_group[1] = { 51 };
 		static UINT needle_PitchRateCDR_group[1] = { 50 };
 		static UINT needle_YawRateCDR_group[1] = { 52 };
@@ -459,7 +474,7 @@ namespace vc {
 		anim_needle_YawRateCDR = STS()->CreateAnimation(0.5);
 		STS()->AddAnimationComponent(anim_needle_YawRateCDR, 0, 1, mgr_needle_YawRateCDR);
 
-		//CDR ADI Error needles
+		// ADI error needle animations (midpoint is zero).
 		static UINT needle_RollErrorCDR_group[1] = { 53 };
 		static UINT needle_PitchErrorCDR_group[1] = { 49 };
 		static UINT needle_YawErrorCDR_group[1] = { 54 };
@@ -476,50 +491,51 @@ namespace vc {
 		anim_needle_YawErrorCDR = STS()->CreateAnimation(0.5);
 		STS()->AddAnimationComponent(anim_needle_YawErrorCDR, 0, 1, mgr_needle_YawErrorCDR);
 
-		//Alpha needle
+		// AMI angle-of-attack pointer.
 		static UINT needle_alpha[1] = { 85 };
-		mgr_needle_alpha = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_alpha, 1, _V(0, 0.096221, 0.025155));
+		mgr_needle_alpha = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_alpha, 1, _V(0, 0.096065816689, 0.025741284540));
 		anim_needle_alpha = STS()->CreateAnimation(0.0);
 		STS()->AddAnimationComponent(anim_needle_alpha, 0, 1, mgr_needle_alpha);
 
-		//Alt needle
+		// AVVI altitude acceleration pointer.
 		static UINT needle_alt[1] = { 87 };
-		mgr_needle_alt = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_alt, 1, _V(0, 0.04019, 0.01067) * 2);
+		// ALT ACCEL: +/-13.3 ft/s^2 mechanical range, 6.67 ft/s^2 per inch (SCOM).
+		mgr_needle_alt = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_alt, 1,
+			_V(0, 0.965927, 0.258814) * (2.0 * 13.3 * 0.0254 / 6.67));
 		anim_needle_alt = STS()->CreateAnimation(0.5);
 		STS()->AddAnimationComponent(anim_needle_alt, 0, 1, mgr_needle_alt);
 
-		//HSI
-		//Compass Card
+		// HSI compass card and pointer animations.
 		static UINT compass_card[1] = { 58};
 		mgr_compass_card = new MGROUP_ROTATE(GetVCMeshIndex(), compass_card, 1, _V(-0.617860, 2.060758, 14.703392), _V(0.000000, -0.258858, 0.965914), (float)(RAD * 360));
 		anim_compass_card = STS()->CreateAnimation(0.0);
 		ach_compass_card = STS()->AddAnimationComponent(anim_compass_card, 0, 1, mgr_compass_card);
 
-		//Course Pointer
-		static UINT course_pointer[4] = {59, 60, 62, 63};
-		mgr_course_pointer = new MGROUP_ROTATE(GetVCMeshIndex(), course_pointer, 4, _V(-0.617860, 2.060758, 14.703392), _V(0.000000, -0.258858, 0.965914), (float)(RAD * 360));
+		// Course pointer assembly, including the CDI flag.
+		static UINT course_pointer[5] = {59, 60, 62, 63, 98}; // CDI flag rotates with the course assembly
+		mgr_course_pointer = new MGROUP_ROTATE(GetVCMeshIndex(), course_pointer, 5, _V(-0.617860, 2.060758, 14.703392), _V(0.000000, -0.258858, 0.965914), (float)(RAD * 360));
 		anim_course_pointer = STS()->CreateAnimation(0.0);
 		ach_course_pointer = STS()->AddAnimationComponent(anim_course_pointer, 0, 1, mgr_course_pointer);
 
-		//CDI
+		// CDI lateral travel is relative to the rotating course pointer.
 		static UINT hsi_cdi[1] = { 61 };
 		mgr_hsi_cdi = new MGROUP_TRANSLATE(GetVCMeshIndex(), hsi_cdi, 1, _V(-0.015733, 0.0, 0.0) * 2);
 		anim_hsi_cdi = STS()->CreateAnimation(0.5);
 		ach_hsi_cdi = STS()->AddAnimationComponent(anim_hsi_cdi, 0, 1, mgr_hsi_cdi, ach_course_pointer);
 
-		//Primary Bearing
+		// Primary bearing pointer.
 		static UINT primary_bearing[2] = { 68, 72 };
 		mgr_primary_bearing = new MGROUP_ROTATE(GetVCMeshIndex(), primary_bearing, 2, _V(-0.617860, 2.060758, 14.703392), _V(0.000000, 0.258858, -0.965914), (float)(RAD * 360));
 		anim_primary_bearing = STS()->CreateAnimation(0.0);
 		STS()->AddAnimationComponent(anim_primary_bearing, 0, 1, mgr_primary_bearing);
 
-		//Secondary Bearing
+		// Secondary bearing pointer.
 		static UINT secondary_bearing[2] = { 69, 71 };
 		mgr_secondary_bearing = new MGROUP_ROTATE(GetVCMeshIndex(), secondary_bearing, 2, _V(-0.617860, 2.060758, 14.703392), _V(0.000000, 0.258858, -0.965914), (float)(RAD * 360));
 		anim_secondary_bearing = STS()->CreateAnimation(0.0);
 		STS()->AddAnimationComponent(anim_secondary_bearing, 0, 1, mgr_secondary_bearing);
 
-		//GS Needle
+		// Glide-slope needle vertical travel.
 		static UINT needle_gs[1] = { 89 };
 		mgr_needle_gs = new MGROUP_TRANSLATE(GetVCMeshIndex(), needle_gs, 1, _V(0.0, -0.022808, -0.006334) * 2);
 		anim_needle_gs = STS()->CreateAnimation(0.5);
@@ -530,324 +546,499 @@ namespace vc {
 	{
 		if (!bHasMEDS)
 		{
-			int MM = STS()->GetGPCMajorMode();
-			VECTOR3 atterr;
-			//ADI
-			VECTOR3 av;// x = pitch, y = yaw, z = roll
-			STS()->GetAngularVel(av);
-			av *= DEG;
-			av.z = -av.z;
-			av.x = -av.x;
+			// Initialize or retain the displayed positions before processing live data.
+			const int MM = STS()->GetGPCMajorMode();
+			pTapeState->SetMode(MM, simdt);
+			pHSIState->BeginStep(MM);
 
-			switch (MM)
-			{
-			case 101:
-			case 102:
-			case 103:
-			case 104:
-			case 105:
-			case 106:
-				atterr = pCDR1->GetIDP()->GetAttitudeErrors_AscentDAP();
-				break;
-			case 201:
-			case 202:
-			case 801:
-				atterr = pCDR1->GetIDP()->GetAttitudeCommandErrors();
-				break;
-			case 301:
-			case 302:
-			case 303:
-			case 304:
-			case 305:
-				atterr = pCDR1->GetIDP()->GetAttitudeErrors_AerojetDAP();
-				break;
-			case 601:
-				atterr = pCDR1->GetIDP()->GetAttitudeErrors_AscentDAP();
-				break;
-			case 602:
-			case 603:
-			case 901:
-				atterr = pCDR1->GetIDP()->GetAttitudeErrors_AerojetDAP();
-				break;
-				break;
-			default:
-				break;
-			}
+			// Display availability by major mode (PASS User's Guide OI-20, Table 4.7-1).
+			const bool ascentTapes = MM == 102 || MM == 103 || MM == 601;
+			const bool ascent = MM == 101 || ascentTapes;
+			const bool entry = MM == 304 || MM == 602;
+			const bool terminal = MM == 305 || MM == 603;
+			const bool entryPhase = entry || terminal;
+			const bool flightTapes = ascentTapes || entryPhase;
+			const bool avviActive = MM == 101 || flightTapes;
+			const bool hsiActive = ascent || entryPhase;
+			auto* idp = pCDR1->GetIDP();
+			const bool terminalWOW = terminal && idp->GetWOW();
+			const bool visualAvailable = STS()->Get_vis() && hF6_dev;
 
+			// Common attitude and Earth-relative velocity inputs (velocity in ft/s).
+			const double yaw = STS()->GetYaw();
+			const double sideslip = STS()->GetSlipAngle();
+			VECTOR3 vel;
+			STS()->GetGroundspeedVector(FRAME_HORIZON, vel);
+			vel *= MPS2FPS;
+
+			// Earth-centered inertial velocity, shared by the HSI and AMI.
+			VECTOR3 inertialVelocity = _V(0, 0, 0);
+			if (ascentTapes) STS()->GetRelativeVel(STS()->GetSurfaceRef(), inertialVelocity);
+
+			// ADI ball: local attitude, using sideslip as the non-entry yaw proxy.
 			double attRoll = STS()->GetBank();
 			double attPitch = STS()->GetPitch();
-			double attYaw = STS()->GetSlipAngle();
+			double attYaw = sideslip;
 
 			if (cos(attRoll) < 0) attYaw = -attYaw;
 			if (cos(attYaw) < 0) attRoll = -attRoll;
 
-			if (attRoll >= PI2) attRoll -= PI2;
-			if (attRoll < 0) attRoll += PI2;
-
-			if (attPitch >= PI2) attPitch -= PI2;
-			if (attPitch < 0) attPitch += PI2;
-
-			if (attYaw >= PI2) attYaw -= PI2;
-			if (attYaw < 0) attYaw += PI2;
+			auto normalizeAngle = [](double angle)
+			{
+				if (angle >= PI2) angle -= PI2;
+				if (angle < 0) angle += PI2;
+				return angle;
+			};
+			attRoll = normalizeAngle(attRoll);
+			attPitch = normalizeAngle(attPitch);
+			attYaw = entryPhase ? 0.0 : normalizeAngle(attYaw);
 
 			STS()->SetAnimation(anim_adiR, attRoll / 360.0 * DEG);
 			STS()->SetAnimation(anim_adiP, attPitch / 360.0 * DEG);
 			STS()->SetAnimation(anim_adiY, attYaw / 360.0 * DEG);
 
-			// Rate needles
-			int adirate = pCDR2->GetIDP()->GetADIRate();
-			double maxRate = (adirate == 1) ? 5.0 : (adirate == 2) ? 10.0 : 1.0;
+			// ADI rate needles: Aerojet DAP display rates during entry/TAEM; vessel rates otherwise.
+			VECTOR3 adiRates;
+			if (entryPhase) adiRates = idp->GetRates();
+			else
+			{
+				STS()->GetAngularVel(adiRates); // x = pitch, y = yaw, z = roll
+				adiRates *= DEG;
+				adiRates.z = -adiRates.z;
+				adiRates.x = -adiRates.x;
+			}
+			// Convert a signed full-scale deflection to a centered animation position.
+			auto needlePosition = [](double value, double scale)
+			{
+				return max(0.0, min(1.0, 0.5 + value / (2.0 * scale)));
+			};
+			// Use the CDR2 IDP for the commander ADI rate/error switch selections.
+			auto* adiIDP = pCDR2->GetIDP();
+			const int adirate = adiIDP->GetADIRate();
+			const double maxRate = (adirate == 1) ? 5.0 : (adirate == 2) ? 10.0 : 1.0;
 
-			STS()->SetAnimation(anim_needle_RollRateCDR, max(0.0, min(1.0, 0.5 + av.z / (2.0 * maxRate))));
-			STS()->SetAnimation(anim_needle_PitchRateCDR, max(0.0, min(1.0, 0.5 + av.x / (2.0 * maxRate))));
-			STS()->SetAnimation(anim_needle_YawRateCDR, max(0.0, min(1.0, 0.5 + av.y / (2.0 * maxRate))));
+			STS()->SetAnimation(anim_needle_RollRateCDR, needlePosition(adiRates.z, maxRate));
+			STS()->SetAnimation(anim_needle_PitchRateCDR, needlePosition(-adiRates.x, maxRate));
+			STS()->SetAnimation(anim_needle_YawRateCDR, needlePosition(adiRates.y, maxRate));
 
-			// Error needles
-			int adierr = pCDR2->GetIDP()->GetADIError();
-			double maxRate2 = (adierr == 1) ? 5.0 : (adierr == 2) ? 10.0 : 1.0;
-
-			STS()->SetAnimation(anim_needle_RollErrorCDR, max(0.0, min(1.0, 0.5 + atterr.z / (2.0 * maxRate2))));
-			STS()->SetAnimation(anim_needle_PitchErrorCDR, max(0.0, min(1.0, 0.5 + atterr.x / (2.0 * maxRate2))));
-			STS()->SetAnimation(anim_needle_YawErrorCDR, max(0.0, min(1.0, 0.5 + atterr.y / (2.0 * maxRate2))));
-
-			// Tapemeters
-			// Alpha
-			double alpha = STS()->GetAOA() * DEG;
-
-			auto updateAlpha = [&](DWORD group, const std::vector<NTVERTEX>& originalVtx, const std::vector<float>& originalTV, std::vector<WORD>& idx, DWORD nVtx, double minAlpha, double maxAlpha, float range)
+			// ADI error needles: select the active DAP error source by major mode.
+			VECTOR3 atterr = _V(0, 0, 0);
+			if (ascent) atterr = idp->GetAttitudeErrors_AscentDAP();
+			else if (entryPhase) atterr = idp->GetAttitudeErrors_AerojetDAP();
+			else
+			{
+				switch (MM)
 				{
-					if (!hF6_dev || originalVtx.empty()) return;
-
-					GROUPEDITSPEC ges = {};
-					ges.flags = GRPEDIT_VTXTEX;
-					ges.nVtx = nVtx;
-
-					std::vector<NTVERTEX> vtx = originalVtx;
-					double limitedAlpha = (alpha < minAlpha && alpha < maxAlpha) ? ((minAlpha < maxAlpha) ? minAlpha : maxAlpha) : ((alpha > minAlpha && alpha > maxAlpha) ? ((minAlpha > maxAlpha) ? minAlpha : maxAlpha) : alpha);
-					float dy = (range / 1719.0f) * static_cast<float>((limitedAlpha - minAlpha) / (maxAlpha - minAlpha));
-
-					for (DWORD i = 0; i < ges.nVtx; i++)
-						vtx[i].tv = originalTV[i] - dy;
-
-					ges.Vtx = vtx.data();
-					ges.vIdx = idx.data();
-
-					oapiEditMeshGroup(hF6_dev, group, &ges);
-				};
-
-			updateAlpha(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, 28.0, 60.0, 255.76f);
-			updateAlpha(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, -4.0, -25.0, -168.2);
-
-			////Accel tapemeter
-			//if (hF6_dev && !accelVtx.empty())
-			//{
-			//	GROUPEDITSPEC ges = {};
-			//	ges.flags = GRPEDIT_VTXTEX;
-			//	ges.nVtx = accelEdit.nVtx;
-
-			//	std::vector<NTVERTEX> vtx = accelVtx;
-			//	double limitedAccel = (alpha < -25.0) ? -25.0 : ((alpha > -4.0) ? -4.0 : alpha);
-			//	float dy = (-200.0f / 2048.0f) * static_cast<float>((limitedAccel + 4.0) / -21.0);
-
-			//	for (DWORD i = 0; i < ges.nVtx; i++)
-			//		vtx[i].tv = accelTV[i] - dy;
-
-			//	ges.Vtx = vtx.data();
-			//	ges.vIdx = accelIdx.data();
-
-			//	oapiEditMeshGroup(hF6_dev, 76, &ges);
-			//}
-
-			// Mach tapemeter
-			if (hF6_dev && !mVtx.empty())
-			{
-				OBJHANDLE hEarth = STS()->GetGravityRef();
-				VECTOR3 ECEF_vel = GetVelocity_ECEF(STS(), hEarth) * MPS2FPS;
-				double VE = length(ECEF_vel);
-
-				VECTOR3 v3vi;
-				STS()->GetRelativeVel(STS()->GetSurfaceRef(), v3vi);
-				double vi = length(v3vi) * MPS2FPS;
-
-				double mach = STS()->GetMachNumber();
-
-				GROUPEDITSPEC ges = {};
-				ges.flags = GRPEDIT_VTXTEX;
-				ges.nVtx = mEdit.nVtx;
-
-				std::vector<NTVERTEX> vtx = mVtx;
-				double dy;
-
-				if (mach < 4.0)
-					dy = (1438 / 4.0) * ((mach < 0.0) ? 0.0 : mach);
-				else
-					dy = 1692.0 + (vi - 4500.0) * ((9432.34 - 1692.0) / (26000.0 - 4500.0));
-
-				if (dy < 0.0) dy = 0.0;
-				if (dy > 9432.34) dy = 9432.34;
-
-				float uvOffset = static_cast<float>(dy / 9845);
-
-				for (DWORD i = 0; i < ges.nVtx; i++)
-					vtx[i].tv = mTV[i] - uvOffset;
-
-				ges.Vtx = vtx.data();
-				ges.vIdx = mIdx.data();
-
-				oapiEditMeshGroup(hF6_dev, 77, &ges);
+				case 104:
+				case 105:
+				case 106:
+				case 201:
+				case 202:
+				case 801:
+				case 301:
+				case 302:
+				case 303:
+					atterr = idp->GetAttitudeCommandErrors();
+					break;
+				default:
+					break;
+				}
 			}
 
-			//KT tapemeter
-			if (hF6_dev && !ktVtx.empty())
+			const int adierr = adiIDP->GetADIError();
+			const double angularErrorScale = (adierr == 1) ? 5.0 : (adierr == 2) ? 10.0 : 1.0;
+			double rollErrorScale = angularErrorScale;
+			double pitchErrorScale = angularErrorScale;
+			double yawErrorScale = angularErrorScale;
+			double pitchError = atterr.x;
+			// Entry, TAEM and rollout error scales differ from angular error scales (SCOM 2.7-7).
+			if (entryPhase)
 			{
-				VECTOR3 vel;
-				STS()->GetAirspeedVector(FRAME_LOCAL, vel);
-				double airspeed = length(vel) * 1.943844; // knots (kt)
-
-				GROUPEDITSPEC ges = {};
-				ges.flags = GRPEDIT_VTXTEX;
-				ges.nVtx = ktEdit.nVtx;
-
-				std::vector<NTVERTEX> vtx = ktVtx;
-				double limitedkt = (airspeed < 0.0) ? 0.0 : ((airspeed > 500) ? 500 : airspeed);
-				float dy = (-3600.0f / 4069.0f) * static_cast<float>((limitedkt + 0.0) / 500);
-
-				for (DWORD i = 0; i < ges.nVtx; i++)
-					vtx[i].tv = ktTV[i] - dy;
-
-				ges.Vtx = vtx.data();
-				ges.vIdx = ktIdx.data();
-
-				oapiEditMeshGroup(hF6_dev, 78, &ges);
-			}
-
-			//Hdot tapemeter
-			if (hF6_dev && !hdotVtx.empty())
-			{
-				VECTOR3 vel;
-				STS()->GetGroundspeedVector(FRAME_HORIZON, vel);
-				vel *= MPS2FPS;
-
-				GROUPEDITSPEC ges = {};
-				ges.flags = GRPEDIT_VTXTEX;
-				ges.nVtx = hdotEdit.nVtx;
-
-				std::vector<NTVERTEX> vtx = hdotVtx;
-				double limitedhdot = (vel.y < -740.0) ? -740.0 : ((vel.y > 740.0) ? 740.0 : vel.y);
-				float dy = (limitedhdot >= 0.0)
-					? (5325.0f / 10860.0f) * static_cast<float>(limitedhdot / 740.0)
-					: -(5331.0f / 10860.0f) * static_cast<float>(-limitedhdot / 740.0);
-
-				for (DWORD i = 0; i < ges.nVtx; i++)
-					vtx[i].tv = hdotTV[i] - dy;
-
-				ges.Vtx = vtx.data();
-				ges.vIdx = hdotIdx.data();
-
-				oapiEditMeshGroup(hF6_dev, 81, &ges);
-			}
-
-			//Alt tapemeter
-			if (hF6_dev && !altVtx.empty())
-			{
-				double Altitude_ft = STS()->GetAltitude() * MPS2FPS;
-
-				GROUPEDITSPEC ges = {};
-				ges.flags = GRPEDIT_VTXTEX;
-				ges.nVtx = altEdit.nVtx;
-
-				std::vector<NTVERTEX> vtx = altVtx;
-
-				const double altScale[][2] = {
-					{0.0, 0.0},
-					{50.0, -35.5},
-					{100.0, -73.5},
-					{1000.0, -406.5},
-					{1200.0, -444.5},
-					{2000.0, -593.0},
-					{3000.0, -628.5},
-					{100000.0, -4218.5},
-					{250000.0, -4363.8},
-					{400000.0, -4808.23},
-					{70.0 * 6076.11549, -4957.45},
-					{165.0 * 6076.11549, -7769.5}
-				};
-
-				const int n = sizeof(altScale) / sizeof(altScale[0]);
-				double dy = altScale[n - 1][1];
-
-				if (Altitude_ft <= altScale[0][0])
-					dy = altScale[0][1];
+				yawErrorScale = 2.5;
+				if (terminalWOW)
+				{
+					rollErrorScale = (adierr == 2) ? 20.0 : angularErrorScale;
+					// Existing AerojetDAP pitch output is the slapdown rate error.
+				}
 				else
 				{
-					for (int i = 1; i < n; i++)
+					rollErrorScale = (adierr == 0) ? 10.0 : 25.0;
+					if (terminal)
 					{
-						if (Altitude_ft <= altScale[i][0])
-						{
-							double t = (Altitude_ft - altScale[i - 1][0]) / (altScale[i][0] - altScale[i - 1][0]);
-							dy = altScale[i - 1][1] + t * (altScale[i][1] - altScale[i - 1][1]);
-							break;
-						}
+						pitchError = idp->GetNZError();
+						pitchErrorScale = (adierr == 0) ? 0.5 : 1.25;
+					}
+					// MM602 alpha/NZ transition remains unimplemented in the DAP.
+				}
+			}
+
+			STS()->SetAnimation(anim_needle_RollErrorCDR, needlePosition(atterr.z, rollErrorScale));
+			STS()->SetAnimation(anim_needle_PitchErrorCDR, needlePosition(-pitchError, pitchErrorScale));
+			STS()->SetAnimation(anim_needle_YawErrorCDR, needlePosition(atterr.y, yawErrorScale));
+
+			// HSI navigation: prepare heading, course, bearing, range and deviation targets.
+			bool brgValid = false;
+			bool inertialBearingValid = false;
+			double inertialBearing = 0.0;
+			bool gsValid = false;
+			bool commonBearing = false;
+			double hsiheading = 0.0;
+			double coursePointer = 0.0;
+			double deviation = 0.5;
+			double primaryRange = -1.0;
+			double secondaryRange = -1.0;
+			const double gsScale = terminal ? idp->GetGlideSlopeDeviationScale() : 0.0;
+
+			// CDI calibration: map deviation to the mesh's two dots per side.
+			// The inner dot is 53.8% of center-to-outer-dot travel.
+			auto getCDIPosition = [](double angle, double fullScale) -> double
+			{
+				if (!std::isfinite(angle)) return angle;
+				constexpr double innerDot = 0.538;
+				const double dots = min(2.0, 2.0 * fabs(angle) / fullScale);
+				const double travel = (dots <= 1.0) ? dots * innerDot :
+					innerDot + (dots - 1.0) * (1.0 - innerDot);
+				return 0.5 + std::copysign(0.5 * travel, angle);
+			};
+			// JSC-10559, Table 3.1-II: ascent CDI sensitivity is 2.5 deg/dot.
+			auto getAscentCDI = [&]() -> double
+			{
+				// The estimated sideslip has no meaning at negligible relative speed.
+				const double speed = length(vel);
+				if (!std::isfinite(speed)) return speed;
+				if (speed <= 1.0) return 0.5;
+				return getCDIPosition(sideslip * DEG, 5.0);
+			};
+			// Transform Earth-centered inertial velocity to a body-relative HSI bearing
+			// using the same horizon transformation as AerojetDAP.
+			if (ascentTapes)
+			{
+				VECTOR3 globalPos, localVel, horizonVel;
+				STS()->GetGlobalPos(globalPos);
+				STS()->Global2Local(globalPos + inertialVelocity, localVel);
+				STS()->HorizonRot(localVel, horizonVel);
+				if (std::isfinite(horizonVel.x) && std::isfinite(horizonVel.z) &&
+					horizonVel.x * horizonVel.x + horizonVel.z * horizonVel.z > 1.0)
+				{
+					inertialBearing = atan2(horizonVel.x, horizonVel.z) - yaw;
+					inertialBearingValid = true;
+				}
+			}
+
+			if (ascent)
+			{
+				// Ascent: target-plane compass reference, Earth-relative course and sideslip CDI.
+				hsiheading = yaw - idp->GetTargetPlaneHeading();
+				// Earth-relative velocity heading is undefined at negligible horizontal speed.
+				if (vel.x * vel.x + vel.z * vel.z > 1.0)
+					coursePointer = yaw - atan2(vel.x, vel.z);
+				deviation = getAscentCDI();
+				// FSSR Fig. 3.14.2-2: the intentionally undriven primary
+				// bearing does not cause a BRG flag during nominal ascent.
+				brgValid = MM != 601 && (MM == 101 || inertialBearingValid);
+			}
+			else if (entry || terminal)
+			{
+				// Entry uses ground track; TAEM/A-L uses body X-axis heading (SCOM 2.7-12).
+				// SSV uses true north for runway navigation.
+				hsiheading = terminal ? yaw : atan2(vel.x, vel.z);
+				coursePointer = hsiheading - idp->GetSelectedRunwayHeading() * RAD;
+				primaryRange = idp->GetSelectedRunwayRange();
+				// Common runway bearings in entry/approach; use HAC range in MM305 TAEM.
+				commonBearing = entry || gsScale == 1000.0;
+				if (commonBearing) secondaryRange = primaryRange;
+				else if (MM == 305) secondaryRange = idp->GetHACCRange();
+				brgValid = idp->GetPrimaryBearingType() != 0 &&
+					(commonBearing || idp->GetSecondaryBearingType() != 0);
+				if (terminal)
+				{
+					deviation = getCDIPosition(idp->GetCourseDeviation(), commonBearing ? 2.5 : 10.0);
+					gsValid = gsScale > 0.0 && (!commonBearing || !idp->GetGSFlag());
+				}
+			}
+
+			// HSI flags: use original mesh UVs for visible flags and blank artwork otherwise.
+			auto setHSIFlag = [&](DWORD group, bool visible)
+			{
+				if (!visualAvailable) return;
+				MESHGROUP* mesh = oapiMeshGroup(GetVCMeshHandle(), group);
+				if (!mesh || mesh->nVtx != 10) return;
+				NTVERTEX vtx[10];
+				WORD idx[10];
+				for (DWORD i = 0; i < 10; ++i)
+				{
+					idx[i] = static_cast<WORD>(i);
+					vtx[i] = mesh->Vtx[i];
+					if (!visible)
+					{
+						// Sample the blank HSI face colour instead of hiding geometry.
+						vtx[i].tu = 350.5f / 1024.0f;
+						vtx[i].tv = 600.5f / 1024.0f;
 					}
 				}
-
-				float uvOffset = -static_cast<float>(dy / 9295.0);
-
-				for (DWORD i = 0; i < ges.nVtx; i++)
-					vtx[i].tv = altTV[i] + uvOffset;
-
-				ges.Vtx = vtx.data();
-				ges.vIdx = altIdx.data();
-
-				oapiEditMeshGroup(hF6_dev, 82, &ges);
+				GROUPEDITSPEC edit = {};
+				edit.flags = GRPEDIT_VTXTEX;
+				edit.nVtx = 10;
+				edit.Vtx = vtx;
+				edit.vIdx = idx;
+				oapiEditMeshGroup(hF6_dev, group, &edit);
+			};
+			// MCDS simplification: OFF indicates that this major mode does not
+			// support the HSI, rather than physical instrument power loss.
+			setHSIFlag(67, !hsiActive);
+			setHSIFlag(57, !brgValid);
+			setHSIFlag(64, !gsValid);
+			// CDI validity is independent of BRG/GS (FSSR Fig. 3.14.2-2; JSC-23266 Table 2-V).
+			// SSV lacks a separate CDI validity bit; use mode availability and a finite deviation.
+			const bool cdiValid = hsiActive && std::isfinite(deviation);
+			// Hide the GS pointer when guidance is invalid, including approach below 1500 ft
+			// (SCOM 2.7; the approach validity flag is supplied by the IDP).
+			if (visualAvailable)
+			{
+				GROUPEDITSPEC edit = {};
+				edit.flags = (hsiActive && gsValid) ? GRPEDIT_DELUSERFLAG : GRPEDIT_ADDUSERFLAG;
+				edit.UsrFlag = 3;
+				oapiEditMeshGroup(hF6_dev, 89, &edit);
+				edit.flags = cdiValid ? GRPEDIT_ADDUSERFLAG : GRPEDIT_DELUSERFLAG;
+				oapiEditMeshGroup(hF6_dev, 98, &edit);
 			}
 
-			//Alpha needle
-			double limitedAlpha = (alpha < -4.0) ? -4.0 : ((alpha > 28.0) ? 28.0 : alpha);
-			STS()->SetAnimation(anim_needle_alpha, (limitedAlpha + 4.0) / 32.0);
+			// HSI range counters: update digits even when the VC is not visible.
+			using HS = MCDSHSIState;
+			// Fine range uses Earth-relative velocity (VE), in ft/s.
+			const bool fineRange = terminal && idp->GetVrel() <= 6000.0;
+			const int primaryMiles = pHSIState->Range(HS::PRI_MILES, brgValid ? primaryRange : -1.0, fineRange);
+			const int secondaryMiles = pHSIState->Range(HS::SEC_MILES, brgValid ? secondaryRange : -1.0, fineRange);
 
-			//Alt needle
-			int altAcc = pCDR2->GetIDP()->GetVacc();
-			double limitedAlt = (altAcc < -10.0) ? -10.0 : ((altAcc > 10.0) ? 10.0 : altAcc);
-			STS()->SetAnimation(anim_needle_alt, (limitedAlt + 10.0) / 20.0);
+			// Map range digits to the texture atlas; use the original barberpole when invalid.
+			if (visualAvailable)
+			{
+				auto updateHSIRange = [&](DWORD group, int miles)
+				{
+					MESHGROUP* mesh = oapiMeshGroup(GetVCMeshHandle(), group);
+					if (!mesh || mesh->nVtx != 40) return;
+					NTVERTEX vtx[40] = {};
+					WORD idx[40];
+					const bool valid = miles >= 0;
+					const int divisor[4] = {1000, 1, 10, 100}; // mesh digit order
+					for (DWORD i = 0; i < 40; ++i)
+					{
+						idx[i] = static_cast<WORD>(i);
+						vtx[i] = mesh->Vtx[i];
+						if (valid)
+						{
+							const int digit = (miles / divisor[i / 10]) % 10;
+							const float u = (vtx[i].tu - 0.0986375585f) / 0.0312400237f;
+							const float v = (vtx[i].tv - 0.5263720751f) / 0.0410057902f;
+							vtx[i].tu = (384.0f + digit * 48.0f + 8.0f + u * 32.0f) / 1024.0f;
+							vtx[i].tv = (640.0f + 11.0f + v * 42.0f) / 1024.0f;
+						}
+					}
+					GROUPEDITSPEC edit = {};
+					edit.flags = GRPEDIT_VTXTEX;
+					edit.nVtx = 40;
+					edit.Vtx = vtx;
+					edit.vIdx = idx;
+					oapiEditMeshGroup(hF6_dev, group, &edit);
+				};
 
-			//HSI
-			//Compass Card
-			double hsiheading, roll, deviation, bearing, course, scale, primaryBearing, secondaryBearing, gsiDeviation;
-			course = STS()->GetYaw();
-			hsiheading = STS()->GetYaw() - pCDR1->GetIDP()->GetTargetHeading();
-			roll = STS()->GetBank();
-			bearing = pCDR1->GetIDP()->GetSelectedRunwayHeading() * RAD;
-			deviation = pCDR1->GetIDP()->GetCourseDeviation() * RAD;
-			scale = pCDR1->GetIDP()->GetCourseDeviationScale();
-			primaryBearing = pCDR1->GetIDP()->GetPrimaryBearing() * RAD;
-			secondaryBearing = pCDR1->GetIDP()->GetSecondaryBearing() * RAD;
-			gsiDeviation = pCDR1->GetIDP()->GetGlideSlopeDeviation();
+				updateHSIRange(70, primaryMiles);
+				updateHSIRange(73, secondaryMiles);
+			}
 
-			double sgn = sign((90 * RAD) - fabs(roll));
+			// HSI servo targets: retain actual positions and limit motion in MCDSHSIState.
+			if (hsiActive)
+			{
+				pHSIState->Drive(HS::HEADING, normalizeAngle(hsiheading) / PI2, simdt);
+				pHSIState->Drive(HS::COURSE, normalizeAngle(coursePointer) / PI2, simdt);
+				if (cdiValid) pHSIState->Drive(HS::CDI, deviation, simdt);
 
-			double coursePointer = course - bearing;
-			if (coursePointer >= PI2) coursePointer -= PI2;
-			if (coursePointer < 0) coursePointer += PI2;
+				// Nominal ascent does not drive the stationary primary bearing.
+				if (entryPhase && brgValid)
+				{
+					double primaryBearing = idp->GetPrimaryBearing() * RAD;
+					// The MEDS SOP reports WP2 bearing relative to the runway
+					// axis in A/L; convert it to the HSI case (body heading).
+					if (terminal && commonBearing)
+						primaryBearing = std::remainder(primaryBearing - coursePointer, PI2);
+					pHSIState->Drive(HS::PRIMARY, normalizeAngle(primaryBearing) / PI2, simdt);
+					const double secondaryBearing = commonBearing ? primaryBearing : idp->GetSecondaryBearing() * RAD;
+					pHSIState->Drive(HS::SECONDARY, normalizeAngle(secondaryBearing) / PI2, simdt);
+				}
+				else if (inertialBearingValid)
+					pHSIState->Drive(HS::SECONDARY, normalizeAngle(inertialBearing) / PI2, simdt);
 
-			//if (deviation >= PI2) deviation -= PI2;
-			//if (deviation < 0) deviation += PI2;
+				// Park the concealed GS needle at the upper end of its travel.
+				if (gsValid)
+					pHSIState->Drive(HS::GS, (gsScale - idp->GetGlideSlopeDeviation()) / (gsScale * 2), simdt);
+				else
+					pHSIState->Drive(HS::GS, 0.0, simdt);
+			}
+			ApplyHSIPositions();
 
-			STS()->SetAnimation(anim_compass_card, (hsiheading * sgn) / PI2);
-			STS()->SetAnimation(anim_course_pointer, (coursePointer) / PI2);
-			STS()->SetAnimation(anim_hsi_cdi, 0.5 + deviation / (2.0 * scale * RAD));
-			STS()->SetAnimation(anim_primary_bearing, primaryBearing / PI2);
-			STS()->SetAnimation(anim_secondary_bearing, secondaryBearing / PI2);
-			STS()->SetAnimation(anim_needle_gs, (5000.0 - gsiDeviation) / 10000.0);
+			// AMI/AVVI acceleration source: 10 units per g for load factor,
+			// or ft/s^2 for drag acceleration, depending on flight phase.
+			auto getVehicleAcceleration = [&](double& acceleration) -> bool
+			{
+				// Orbiter physics proxy for the PASS acceleration output.
+				const double mass = STS()->GetMass();
+				if (mass <= 0.0) return false;
+				const double standardGravity = 9.80665;
+				if (ascentTapes)
+				{
+					VECTOR3 force, weight;
+					STS()->GetForceVector(force);
+					STS()->GetWeightVector(weight);
+					acceleration = length(force - weight) * 10.0 / (mass * standardGravity);
+				}
+				else if (MM == 602 || (terminal && !terminalWOW))
+				{
+					VECTOR3 lift, drag;
+					STS()->GetLiftVector(lift);
+					STS()->GetDragVector(drag);
+					acceleration = (lift.y + drag.y) * 10.0 / (mass * standardGravity);
+				}
+				else
+				{
+					// Drag magnitude, consistent with Entry_UPP; rollout remains a proxy.
+					VECTOR3 drag;
+					STS()->GetDragVector(drag);
+					acceleration = -length(drag) * MPS2FPS / mass;
+				}
+				return std::isfinite(acceleration);
+			};
+			double vehicleAcceleration = 0.0;
+			const bool accelValid = flightTapes && getVehicleAcceleration(vehicleAcceleration);
+
+			// Tape OFF flags indicate unavailable data rather than simulated power loss.
+			// ALT ACCEL and RDR ALT are not computed in ascent (PASS 4.7.4).
+			double radarAltitude = 0.0;
+			// Use the selected commander radar altimeter data; the IDP checks validity and range.
+			const bool radarActive = terminal && idp->GetRadarAltitude(true, radarAltitude);
+			if (visualAvailable)
+			{
+				const bool tapeValid[] = { flightTapes, accelValid, flightTapes, flightTapes,
+					entryPhase, avviActive, avviActive, radarActive };
+				for (DWORD i = 0; i < 8; ++i)
+				{
+					GROUPEDITSPEC edit = {};
+					edit.flags = tapeValid[i] ? GRPEDIT_ADDUSERFLAG : GRPEDIT_DELUSERFLAG;
+					edit.UsrFlag = 3;
+					oapiEditMeshGroup(hF6_dev, 90 + i, &edit);
+				}
+			}
+
+			// Tape command timing: sample at the source rates and command at 12.5 Hz (FSSR 3.15).
+			using TS = MCDSTapeState;
+			const bool tapeGround = terminal && STS()->GroundContact();
+			// M/VEL reference (TD358A 6-19): Earth-relative in MM102, inertial in MM103
+			// and pre-PPA MM601. SSV uses airspeed for the non-inertial reference
+			// and retains inertial velocity throughout MM601 because PPA is not implemented.
+			const bool inertialMVEL = MM == 103 || MM == 601;
+			const double speed = inertialMVEL ? length(inertialVelocity) * MPS2FPS :
+				(flightTapes ? STS()->GetAirspeed() * MPS2FPS : 0.0);
+			// Switch from Mach to velocity in thousands of ft/s above 2500 ft/s.
+			const bool velocityScale = speed > 2500.0;
+			pTapeState->BeginCommands(simt, MM, tapeGround, terminalWOW, velocityScale);
+			constexpr double fastPeriod = 0.160;
+			if (flightTapes)
+			{
+				// AMI: angle of attack, Mach/velocity and equivalent airspeed.
+				const double alpha = pTapeState->Command(TS::ALPHA, STS()->GetAOA() * DEG, fastPeriod);
+				const double mv = pTapeState->Command(TS::MVEL, velocityScale ? speed / 1000.0 : STS()->GetMachNumber(), fastPeriod);
+				const double eas = pTapeState->Command(TS::EAS, tapeGround ? length(vel) / 1.687809857 : sqrt(max(0.0, STS()->GetDynPressure() * PA2PSF)) * 17.18, 1.0 / 1.04);
+				pTapeState->Drive(TS::ALPHA, max(-18.0, min(60.0, alpha)), simdt, 0.10, true);
+				pTapeState->Drive(TS::MVEL, TS::MachOffset(max(0.0, min(27.0, mv))), simdt, 0.10, true);
+				pTapeState->Drive(TS::EAS, TS::EASOffset(max(0.0, min(500.0, eas))), simdt, 0.50, true);
+			}
+			// ACCEL: preserve the last displayed position if acceleration is invalid.
+			const double accel = pTapeState->Command(TS::ACCEL, accelValid ? vehicleAcceleration : std::numeric_limits<double>::quiet_NaN(), fastPeriod);
+			if (accelValid)
+				pTapeState->Drive(TS::ACCEL, TS::AccelOffset(max(-50.0, min(100.0, accel))), simdt, 0.25, true);
+			if (flightTapes)
+			{
+				// AVVI: altitude rate and altitude; use DAP altitude during entry/TAEM.
+				const double hdot = pTapeState->Command(TS::ALT_RATE, vel.y, fastPeriod);
+				const double alt = pTapeState->Command(TS::ALT, entryPhase ? idp->GetAltitude() : STS()->GetAltitude() * MPS2FPS, fastPeriod);
+				const double maxAltitude = 165.0 * (1852.0 / 0.3048);
+				pTapeState->Drive(TS::ALT_RATE, TS::AltRateOffset(max(-2940.0, min(2940.0, hdot))), simdt, 0.15, true);
+				pTapeState->Drive(TS::ALT, TS::AltitudeOffset(max(-1100.0, min(maxAltitude, alt))), simdt, 0.10, true);
+			}
+			if (entryPhase)
+			{
+				// Vertical acceleration from the Aerojet DAP, limited to the display range.
+				const double vacc = pTapeState->Command(TS::ALT_ACCEL, idp->GetVacc(), fastPeriod);
+				pTapeState->Drive(TS::ALT_ACCEL, TS::AltAccelPosition(max(-12.75, min(12.75, vacc))), simdt, 0.15, true);
+			}
+			if (radarActive)
+			{
+				// Radar altitude: sample directly; first-order hold is not established.
+				const double radar = pTapeState->Command(TS::RDR_ALT, radarAltitude, 0.080, false);
+				pTapeState->Drive(TS::RDR_ALT, TS::RadarOffset(max(0.0, min(9000.0, radar))), simdt, 0.0, true);
+			}
+
+			ApplyTapePositions();
 		}
 	}
 
+	// Apply retained HSI servo positions to the mesh animations.
+	void PanelF6::ApplyHSIPositions()
+	{
+		using HS = MCDSHSIState;
+		if (anim_compass_card != (UINT)-1) STS()->SetAnimation(anim_compass_card, pHSIState->Get(HS::HEADING));
+		if (anim_course_pointer != (UINT)-1) STS()->SetAnimation(anim_course_pointer, pHSIState->Get(HS::COURSE));
+		if (anim_hsi_cdi != (UINT)-1) STS()->SetAnimation(anim_hsi_cdi, pHSIState->Get(HS::CDI));
+		if (anim_primary_bearing != (UINT)-1) STS()->SetAnimation(anim_primary_bearing, pHSIState->Get(HS::PRIMARY));
+		if (anim_secondary_bearing != (UINT)-1) STS()->SetAnimation(anim_secondary_bearing, pHSIState->Get(HS::SECONDARY));
+		if (anim_needle_gs != (UINT)-1) STS()->SetAnimation(anim_needle_gs, pHSIState->Get(HS::GS));
+	}
+
+	// Apply retained tape offsets and the two linear pointer animations.
+	void PanelF6::ApplyTapePositions()
+	{
+		using TS = MCDSTapeState;
+		const double alpha = pTapeState->Get(TS::ALPHA);
+		// Move the ALPHA pointer within its central range, then scroll the scale beyond it.
+		const double pointerAlpha = max(-4.0, min(28.0, alpha));
+		const float scaleOffset = static_cast<float>((alpha - pointerAlpha) * 8.0 / 1719.0);
+		if (anim_needle_alpha != (UINT)-1) STS()->SetAnimation(anim_needle_alpha, (pointerAlpha + 4.0) / 32.0);
+		if (anim_needle_alt != (UINT)-1) STS()->SetAnimation(anim_needle_alt, pTapeState->Get(TS::ALT_ACCEL));
+
+		if (!STS()->Get_vis() || !hF6_dev) return;
+		// Apply the offset to the original UVs, never to the previous frame.
+		auto updateTape = [&](DWORD group, const std::vector<NTVERTEX>& originalVtx, const std::vector<float>& originalTV, std::vector<WORD>& idx, DWORD nVtx, float dy)
+		{
+			if (originalVtx.empty()) return;
+			std::vector<NTVERTEX> vtx = originalVtx;
+			for (DWORD i = 0; i < nVtx; ++i) vtx[i].tv = originalTV[i] - dy;
+			GROUPEDITSPEC ges = {};
+			ges.flags = GRPEDIT_VTXTEX;
+			ges.nVtx = nVtx;
+			ges.Vtx = vtx.data();
+			ges.vIdx = idx.data();
+			oapiEditMeshGroup(hF6_dev, group, &ges);
+		};
+
+		// Group 79 stays fixed; only the lower or upper ALPHA tape moves.
+		updateTape(80, alpha2Vtx, alpha2TV, alpha2Idx, alpha2Edit.nVtx, min(0.0f, scaleOffset));
+		updateTape(88, alpha1Vtx, alpha1TV, alpha1Idx, alpha1Edit.nVtx, max(0.0f, scaleOffset));
+		updateTape(76, accelVtx, accelTV, accelIdx, accelEdit.nVtx, static_cast<float>(pTapeState->Get(TS::ACCEL)));
+		updateTape(77, mVtx, mTV, mIdx, mEdit.nVtx, static_cast<float>(pTapeState->Get(TS::MVEL)));
+		updateTape(78, ktVtx, ktTV, ktIdx, ktEdit.nVtx, static_cast<float>(pTapeState->Get(TS::EAS)));
+		updateTape(81, hdotVtx, hdotTV, hdotIdx, hdotEdit.nVtx, static_cast<float>(pTapeState->Get(TS::ALT_RATE)));
+		updateTape(82, altVtx, altTV, altIdx, altEdit.nVtx, static_cast<float>(pTapeState->Get(TS::ALT)));
+		updateTape(83, rdrVtx, rdrTV, rdrIdx, rdrEdit.nVtx, static_cast<float>(pTapeState->Get(TS::RDR_ALT)));
+	}
+
+	// Rebuild mesh references when the cockpit visual is created or recreated.
 	void PanelF6::VisualCreated()
 	{
 		if (!bHasMEDS)
 		{
 			hF6_dev = STS()->GetDevMesh(STS()->Get_vis(), GetVCMeshIndex());
+			ApplyHSIPositions();
 
+			// Find the original tape mesh groups for UV updates and physical calibration.
 			MESHGROUP* gAlpha1 = oapiMeshGroup(GetVCMeshHandle(), 88);
 			MESHGROUP* gAlpha2 = oapiMeshGroup(GetVCMeshHandle(), 80);
 			MESHGROUP* gAccel = oapiMeshGroup(GetVCMeshHandle(), 76);
@@ -855,9 +1046,11 @@ namespace vc {
 			MESHGROUP* gKT = oapiMeshGroup(GetVCMeshHandle(), 78);
 			MESHGROUP* gHdot = oapiMeshGroup(GetVCMeshHandle(), 81);
 			MESHGROUP* gAlt = oapiMeshGroup(GetVCMeshHandle(), 82);
+			MESHGROUP* gRdr = oapiMeshGroup(GetVCMeshHandle(), 83);
 
 			if (!hF6_dev || !gAlpha1 || !gAlpha2 || !gAccel || !gM || !gKT || !gHdot || !gAlt) return;
 
+			// Cache original vertices, texture coordinates and edit indices.
 			auto initVTX = [](MESHGROUP* g, std::vector<NTVERTEX>& vtx, std::vector<float>& tv, std::vector<WORD>& idx, GROUPEDITSPEC& edit)
 				{
 					vtx.assign(g->Vtx, g->Vtx + g->nVtx);
@@ -883,6 +1076,15 @@ namespace vc {
 			initVTX(gKT, ktVtx, ktTV, ktIdx, ktEdit);
 			initVTX(gHdot, hdotVtx, hdotTV, hdotIdx, hdotEdit);
 			initVTX(gAlt, altVtx, altTV, altIdx, altEdit);
+			if (gRdr) initVTX(gRdr, rdrVtx, rdrTV, rdrIdx, rdrEdit);
+			// Derive each tape's physical slew rate from its original mesh UVs.
+			pTapeState->CalibrateTape(MCDSTapeState::ACCEL, gAccel);
+			pTapeState->CalibrateTape(MCDSTapeState::MVEL, gM);
+			pTapeState->CalibrateTape(MCDSTapeState::EAS, gKT);
+			pTapeState->CalibrateTape(MCDSTapeState::ALT_RATE, gHdot);
+			pTapeState->CalibrateTape(MCDSTapeState::ALT, gAlt);
+			pTapeState->CalibrateTape(MCDSTapeState::RDR_ALT, gRdr);
+			ApplyTapePositions();
 		}
 	}
 }
