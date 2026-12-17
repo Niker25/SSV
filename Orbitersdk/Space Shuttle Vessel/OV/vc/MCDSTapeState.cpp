@@ -8,13 +8,13 @@
 
 namespace
 {
-	// Artwork heights, indexed by MCDSTapeState::Channel. The ALPHA and
-	// ALT_ACCEL values are placeholders for the non-UV animation channels.
+	// DDS heights in pixels, used to normalize tape travel.
+	// ALPHA and ALT_ACCEL are animation channels and do not use these heights.
 	constexpr double TextureHeight[vc::MCDSTapeState::COUNT] = {
 		1.0, 1719.0, 9845.0, 4069.0, 1.0, 5120.0, 9295.0, 2048.0
 	};
 
-	// Provisional common linear tape speed: metres per simulation second.
+	// Estimated mechanical tape speed (m/s), with a pixel/s fallback before mesh calibration.
 	constexpr double TapeSpeed = 0.15;
 	constexpr double FallbackPixelSpeed = 1600.0;
 	// FSSR 3.15: common 80 ms indicator command cycle.
@@ -25,6 +25,7 @@ namespace vc
 {
 	MCDSTapeState::MCDSTapeState(Atlantis* sts) : AtlantisVCComponent(sts, "MCDS_TAPES") {}
 
+	// Artwork calibration: convert engineering values to tape offsets.
 	double MCDSTapeState::AccelOffset(double value)
 	{
 		return value * (value >= 0.0 ? 6.148162497 : 12.296324994) / TextureHeight[ACCEL];
@@ -36,6 +37,7 @@ namespace vc
 
 	double MCDSTapeState::AltAccelPosition(double value) { return (value + 13.3) / 26.6; }
 
+	// Symmetric altitude-rate scale with a pitch change at +/-740 ft/s.
 	double MCDSTapeState::AltRateOffset(double value)
 	{
 		const double magnitude = std::fabs(value);
@@ -43,6 +45,7 @@ namespace vc
 		return (value >= 0.0 ? -offset : offset) / TextureHeight[ALT_RATE];
 	}
 
+	// ALT and RDR ALT use different pitches across their graduated ranges.
 	double MCDSTapeState::AltitudeOffset(double value)
 	{
 		double offset;
@@ -66,7 +69,7 @@ namespace vc
 
 	void MCDSTapeState::SetMode(int mm, double simdt)
 	{
-		// Only the first valid simulation step may directly initialize live data.
+		// Snap to live data only on the first valid step without saved positions.
 		initialStep = mm > 0 && lastMode <= 0 && !restoredPositions;
 		if (mm <= 0) return;
 		if (mm != lastMode)
@@ -74,12 +77,13 @@ namespace vc
 			const bool inSession = lastMode > 0;
 			lastMode = mm;
 			slewPreset = false;
-			// Restored positions already represent the current major mode.
+			// Do not overwrite restored positions with a startup preset.
 			if (restoredPositions)
 			{
 				restoredPositions = false;
 				return;
 			}
+			// OPS 101 and 301 have presets; slew only when entering them during a running session.
 			if (mm != 101 && mm != 301) return;
 			slewPreset = inSession;
 			if (!slewPreset) DrivePreset(mm, simdt, false);
@@ -87,32 +91,36 @@ namespace vc
 		if (slewPreset) DrivePreset(mm, simdt, true);
 	}
 
-	// FSSR 3.15: common 80 ms indicator command cycle. Source samples
-	// retain their own cadence; extrapolate in engineering units.
+	// Command timing: FSSR 3.15 specifies a common 80 ms indicator cycle.
 	void MCDSTapeState::BeginCommands(double simt, int mm, bool ground, bool wow, bool velocityScale)
 	{
+		// Discard sample history when operating conditions change or time moves backward.
 		const bool reset = mm != commandMode || ground != commandGround || wow != commandWOW || simt < commandTime;
 		if (reset)
 		{
 			for (auto& sample : samples) sample = Sample{};
 			nextCommand = simt;
 		}
+		// A Mach/velocity scale change invalidates only the M/VEL sample.
 		else if (velocityScale != commandVelocityScale) samples[MVEL] = Sample{};
 		commandMode = mm;
 		commandGround = ground;
 		commandWOW = wow;
 		commandVelocityScale = velocityScale;
 		commandTime = simt;
+		// Advance to the next scheduled cycle without accumulating timing drift.
 		commandDue = simt >= nextCommand;
 		if (commandDue) nextCommand += (std::floor((simt - nextCommand) / CommandPeriod) + 1.0) * CommandPeriod;
 	}
 
+	// Sample at the source cadence; hold or extrapolate between samples.
 	double MCDSTapeState::Command(Channel channel, double value, double period, bool extrapolate)
 	{
 		Sample& s = samples[channel];
 		if (!std::isfinite(value)) { s = Sample{}; return value; }
 		if (!s.valid || commandTime >= s.next)
 		{
+			// Estimate the rate from the two most recent source values.
 			const double dt = commandTime - s.time;
 			s.slope = s.valid && dt > 0.0 && extrapolate ? (value - s.value) / dt : 0.0;
 			s.next = s.valid ? s.next + (std::floor((commandTime - s.next) / period) + 1.0) * period : commandTime + period;
@@ -121,10 +129,12 @@ namespace vc
 			if (!s.valid) s.command = value;
 			s.valid = true;
 		}
+		// After the initial sample, update the command only on an indicator cycle.
 		if (commandDue) s.command = s.value + s.slope * (commandTime - s.time);
 		return s.command;
 	}
 
+	// Servo response: move toward the commanded position at a limited speed.
 	void MCDSTapeState::Drive(Channel channel, double target, double simdt, double tau, bool smooth)
 	{
 		// Invalid channels are not driven; keep their last displayed position.
@@ -132,6 +142,7 @@ namespace vc
 		if (!smooth || initialStep) position[channel] = target;
 		else if (simdt > 0.0)
 		{
+			// First-order response, followed by the mechanical slew-rate limit.
 			const double error = target - position[channel];
 			const double step = tau > 0.0 ? error * (1.0 - std::exp(-simdt / tau)) : error;
 			const double limit = MaxSlewRate(channel) * simdt;
@@ -139,8 +150,8 @@ namespace vc
 		}
 	}
 
-	// Determine physical metres per unit V from the original mesh UV map.
-	// The derivative is taken at constant U, independent of panel tilt.
+	// Mesh calibration: calculate UV travel per metre at constant U.
+	// This gives a common physical tape speed even on tilted panels.
 	void MCDSTapeState::CalibrateTape(Channel channel, const MESHGROUP* g)
 	{
 		if (!g || !g->Vtx || !g->Idx) return;
@@ -153,6 +164,7 @@ namespace vc
 			const double u1 = b.tu - a.tu, u2 = c.tu - a.tu;
 			const double v1 = b.tv - a.tv, v2 = c.tv - a.tv;
 			const double det = u1 * v2 - u2 * v1;
+			// Use the valid triangle with the largest UV determinant.
 			const double absDet = std::fabs(det);
 			if (absDet <= best || absDet < 1e-12) continue;
 			const double x = (u1 * (c.x - a.x) - u2 * (b.x - a.x)) / det;
@@ -167,6 +179,7 @@ namespace vc
 		}
 	}
 
+	// Scenario persistence: save displayed positions, not source samples.
 	void MCDSTapeState::OnSaveState(FILEHANDLE scn) const
 	{
 		char line[256];
@@ -185,6 +198,7 @@ namespace vc
 		{
 			if (!_strnicmp(line, "@ENDOBJECT", 10))
 			{
+				// Apply only a complete, valid set of saved positions.
 				if (valid)
 				{
 					lastMode = -1;
@@ -210,13 +224,12 @@ namespace vc
 		if (channel == ALPHA) return 78.0;
 		if (channel == ALT_ACCEL) return 1.0;
 		if (uvPerMetre[channel] > 0.0) return TapeSpeed * uvPerMetre[channel];
-		// Fallback before a visual is available: common texture pixel speed,
-		// assuming equal physical pixel pitch. Replaced by mesh calibration.
+		// Until the mesh is available, assume equal physical pixel pitch.
 		return FallbackPixelSpeed / TextureHeight[channel];
 	}
 
-	// STS 83-0020V1-34, sections 3.12.3 and 3.12.4.
-	// Use the existing live-data servo constants for initialization.
+	// OPS 101/301 presets (STS 83-0020V1-34, sections 3.12.3 and 3.12.4).
+	// Use the same servo response as live indications.
 	void MCDSTapeState::DrivePreset(int mm, double simdt, bool smooth)
 	{
 		const bool launch = mm == 101;
@@ -233,7 +246,7 @@ namespace vc
 		for (int i = 0; i < COUNT; ++i)
 		{
 			Drive(static_cast<Channel>(i), target[i], simdt, tau[i], smooth);
-			// Finish the exponential response at negligible residual error.
+			// Snap the final small residual so the preset can finish.
 			if (std::fabs(position[i] - target[i]) <= 1e-8) position[i] = target[i];
 			else settled = false;
 		}

@@ -15,9 +15,11 @@ namespace vc
 
 		explicit MCDSHSIState(Atlantis* sts);
 
+		// Initialize once, then drive each indicator toward its target.
 		void BeginStep(int mm);
 		void Drive(Channel channel, double target, double simdt);
 		double Get(Channel channel) const { return position[channel]; }
+		// Encode the displayed range digits; -1 indicates unavailable data.
 		int Range(RangeChannel channel, double rangeNM, bool fine);
 
 		bool IsMultiLineSaveState() const override { return true; }
@@ -25,8 +27,10 @@ namespace vc
 		bool OnReadState(FILEHANDLE scn) override;
 
 	private:
+		// Actual needle/card positions and range-wheel digits.
 		double position[COUNT] = {0.0, 0.0, 0.0, 0.0, 0.5, 0.5};
 		int ranges[RANGE_COUNT] = {-1, -1};
+		// First-step initialization and scenario restoration.
 		bool started = false, restored = false;
 		bool initialStep = false, holdStep = false;
 	};

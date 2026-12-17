@@ -8,11 +8,11 @@
 
 namespace
 {
-	// Provisional, uncalibrated mechanical servo speed limits.
-	// Rotary indicators: 90 degrees/s. Linear needles: one full stroke/s.
+	// Estimated servo limits: rotary indicators at 90 deg/s, linear needles at one stroke/s.
 	constexpr double RotarySpeed = 0.25;
 	constexpr double NeedleSpeed = 1.0;
 
+	// Normalize a rotary animation position to one revolution.
 	double Wrap(double angle)
 	{
 		const double wrapped = std::fmod(angle, 1.0);
@@ -26,9 +26,8 @@ namespace vc
 
 	void MCDSHSIState::BeginStep(int mm)
 	{
-		// Direct initialization is allowed once, on the first valid major
-		// mode of a scenario without saved positions (even if HSI is OFF).
-		// Entering any later mode must not reinitialize the instruments.
+		// Snap only on first initialization without saved positions, even if HSI is OFF.
+		// Hold restored positions for the first valid major mode; later modes use servo travel.
 		initialStep = mm > 0 && !started && !restored;
 		holdStep = !started && restored;
 		if (mm > 0) started = true;
@@ -37,6 +36,7 @@ namespace vc
 	void MCDSHSIState::Drive(Channel channel, double target, double simdt)
 	{
 		if (holdStep || !std::isfinite(target)) return;
+		// The card and pointers wrap; CDI and GS are limited to their linear stroke.
 		const bool circular = channel <= SECONDARY;
 		target = circular ? Wrap(target) : std::fmax(0.0, std::fmin(1.0, target));
 		if (initialStep)
@@ -46,9 +46,8 @@ namespace vc
 		}
 		if (!std::isfinite(simdt) || simdt <= 0.0) return;
 
-		// Follow current live data directly unless it exceeds the servo
-		// speed; no sampling, smoothing or prediction. Rotary channels
-		// take the shortest path across the zero/360-degree boundary.
+		// Follow live targets directly within the servo limit, without smoothing.
+		// Rotary channels travel the shortest path across 0/360 degrees.
 		double error = target - position[channel];
 		if (circular) error = std::remainder(error, 1.0);
 		const double limit = (circular ? RotarySpeed : NeedleSpeed) * simdt;
@@ -60,11 +59,9 @@ namespace vc
 		}
 	}
 
-	// PASS User's Guide, table 4.7.2-2: whole NM during ENTRY,
-	// tenths during TAEM/A-L at <=999 NM and <=6000 ft/s.
-	// Preserve the existing coarse encoding until the manual's units-wheel
-	// zero rule is resolved. The four-digit mesh has no decimal annunciator.
-	// Save the actual digits (not the underlying range or resolution mode).
+	// Range wheels: PASS User's Guide, table 4.7.2-2 (whole NM in ENTRY,
+	// tenths in TAEM/A-L at <=999 NM and <=6000 ft/s).
+	// Coarse encoding is retained pending the units-wheel zero rule; the mesh has no decimal annunciator.
 	int MCDSHSIState::Range(RangeChannel channel, double rangeNM, bool fine)
 	{
 		if (!std::isfinite(rangeNM) || rangeNM < 0.0 || rangeNM > 3999.0) return -1;
@@ -73,6 +70,7 @@ namespace vc
 		return ranges[channel];
 	}
 
+	// Scenario persistence: save actual animation positions and range-wheel digits.
 	void MCDSHSIState::OnSaveState(FILEHANDLE scn) const
 	{
 		char line[256];
@@ -92,6 +90,7 @@ namespace vc
 		{
 			if (!_strnicmp(line, "@ENDOBJECT", 10))
 			{
+				// Restore the complete set only after validating every field.
 				if (valid)
 				{
 					std::copy_n(value, COUNT, position);
