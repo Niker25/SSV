@@ -11,7 +11,7 @@ namespace
 	// DDS heights in pixels, used to normalize tape travel.
 	// ALPHA and ALT_ACCEL are animation channels and do not use these heights.
 	constexpr double TextureHeight[vc::MCDSTapeState::COUNT] = {
-		1.0, 1719.0, 9845.0, 4069.0, 1.0, 5120.0, 9295.0, 2048.0
+		1.0, 1719.0, 9845.0, 4069.0, 1.0, 12000.0, 9295.0, 2048.0
 	};
 
 	// Estimated mechanical tape speed (m/s), with a pixel/s fallback before mesh calibration.
@@ -41,7 +41,7 @@ namespace vc
 	double MCDSTapeState::AltRateOffset(double value)
 	{
 		const double magnitude = std::fabs(value);
-		const double offset = magnitude <= 740.0 ? magnitude * 1.85 : 1369.0 + (magnitude - 740.0) * 0.296;
+		const double offset = magnitude <= 740.0 ? magnitude * 5.94 : 4395.6 + (magnitude - 740.0) * 0.522;
 		return (value >= 0.0 ? -offset : offset) / TextureHeight[ALT_RATE];
 	}
 
